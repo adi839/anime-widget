@@ -1,13 +1,13 @@
 """
-Anime Widget - widget de desktop pentru Windows 11.
+Anime Widget - a desktop widget for Windows 11.
 
-Arata anime-urile din Watching / Plan to Watch (MyAnimeList sau AniList) care
-urmeaza sa apara sau au episoade noi, cu countdown, si trimite notificari
-Windows pentru episoade noi, premiere si sezoane noi anuntate.
+Shows the anime from your Watching / Plan to Watch lists (MyAnimeList or AniList)
+that are about to air or have new episodes, with a countdown, and sends native
+Windows notifications for new episodes, premieres and newly announced seasons.
 
-Pornire:   pythonw anime_widget.py      (sau AnimeWidget.exe dupa build)
-Click dreapta pe widget = meniu (setari, pornire cu Windows, iesire...).
-Trage de antet (zona cu "Anime") ca sa-l muti.
+Run:   pythonw anime_widget.py      (or AnimeWidget.exe after building)
+Right-click the widget for the menu (settings, start with Windows, always on top, exit...).
+Drag the header (the "Anime" area) to move it.
 """
 from __future__ import annotations
 
@@ -30,13 +30,13 @@ import anime_core as core
 try:
     from PIL import Image, ImageDraw, ImageOps, ImageTk
     HAVE_PIL = True
-except Exception:  # noqa: BLE001 - Pillow e optional (fara el nu apar copertile)
+except Exception:  # noqa: BLE001 - Pillow is optional (without it there are no covers)
     HAVE_PIL = False
 
 log = logging.getLogger("anime_widget")
 
 # --------------------------------------------------------------------------- #
-# culori
+# colors
 # --------------------------------------------------------------------------- #
 BG = "#15151b"
 BG_HOVER = "#22222b"
@@ -156,7 +156,7 @@ def ensure_icon_files():
                 else:
                     img.save(dst)
             except Exception:  # noqa: BLE001
-                log.exception("nu am putut genera iconita")
+                log.exception("could not generate the icon")
         out[name] = dst if os.path.exists(dst) else None
     return out["icon.png"], out["icon.ico"]
 
@@ -169,7 +169,7 @@ def file_mtime(path):
 
 
 # --------------------------------------------------------------------------- #
-# widgetul
+# the widget
 # --------------------------------------------------------------------------- #
 
 class AnimeWidget:
@@ -208,6 +208,7 @@ class AnimeWidget:
         self.root.deiconify()
         self.root.update_idletasks()
         self._setup_win32()
+        self._apply_topmost()
         self._place()
 
         self.root.after(250, self._poll_queue)
@@ -254,16 +255,27 @@ class AnimeWidget:
             self.hwnd = hwnd
             ex = user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
             user32.SetWindowLongW(hwnd, GWL_EXSTYLE, (ex | WS_EX_TOOLWINDOW) & ~WS_EX_APPWINDOW)
-            # "proprietar" = desktopul -> widgetul ramane vizibil si la Win+D
+            # owner = the desktop -> the widget stays visible when you press Win+D
             progman = user32.FindWindowW("Progman", None)
             if progman:
                 _SetWindowLongPtr(hwnd, GWLP_HWNDPARENT, progman)
-            # colturi rotunjite Windows 11
+            # rounded corners on Windows 11
             pref = ctypes.c_int(2)
             ctypes.windll.dwmapi.DwmSetWindowAttribute(wt.HWND(hwnd), 33, ctypes.byref(pref), 4)
         except Exception:  # noqa: BLE001
-            log.exception("setup win32")
-        self._push_bottom()
+            log.exception("win32 setup")
+
+    def _on_top(self):
+        return bool(self.cfg.get("always_on_top", False))
+
+    def _apply_topmost(self):
+        on = self._on_top()
+        try:
+            self.root.attributes("-topmost", on)
+        except tk.TclError:
+            pass
+        if not on:
+            self._push_bottom()
 
     def _push_bottom(self):
         if self.hwnd:
@@ -271,9 +283,9 @@ class AnimeWidget:
                                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)
 
     def _zorder_loop(self):
-        # "always on bottom": daca nu folosesti widgetul, il trimitem sub toate ferestrele
+        # "always on bottom" mode: when you're not using the widget, send it below every window
         try:
-            if (not self.dragging and not self.menu_open
+            if (not self._on_top() and not self.dragging and not self.menu_open
                     and user32.GetForegroundWindow() != self.hwnd):
                 self._push_bottom()
         except Exception:  # noqa: BLE001
@@ -281,7 +293,7 @@ class AnimeWidget:
         self.root.after(1500, self._zorder_loop)
 
     def _tk_error(self, exc, val, tb):
-        log.error("eroare UI", exc_info=(exc, val, tb))
+        log.error("UI error", exc_info=(exc, val, tb))
 
     # ------------------------------------------------------------------ UI
     def _build(self):
@@ -329,7 +341,7 @@ class AnimeWidget:
         self.lbl_status.pack(side="left", fill="x", expand=True)
         self.legend = tk.Frame(foot, bg=BG)
         self.legend.pack(side="right")
-        for color, text in ((C_WATCH, "Watching"), (C_PLAN, "Plan"), (C_SEQ, "Sezon nou")):
+        for color, text in ((C_WATCH, "Watching"), (C_PLAN, "Plan"), (C_SEQ, "New season")):
             s = px(6)
             c = tk.Canvas(self.legend, width=s, height=s, bg=BG, highlightthickness=0)
             c.create_oval(0, 0, s - 1, s - 1, fill=color, outline="")
@@ -383,7 +395,7 @@ class AnimeWidget:
             self.photos[key] = ph
             return ph
         except Exception:  # noqa: BLE001
-            log.warning("coperta %s nu poate fi deschisa", path)
+            log.warning("cover %s could not be opened", path)
             return None
 
     def _message_row(self, text, color=FG_DIM, command=None):
@@ -453,7 +465,7 @@ class AnimeWidget:
             self._update_row(ref, it, avail)
         if extra > 0:
             url = ((self.snapshot or {}).get("user") or {}).get("url")
-            self._message_row(f"+ încă {extra} în listă", FG_FAINT,
+            self._message_row(f"+ {extra} more", FG_FAINT,
                               (lambda: webbrowser.open(url)) if url else None)
         self._bind_context(self.rows_frame)
 
@@ -489,9 +501,9 @@ class AnimeWidget:
         username = (self.cfg.get("username") or "").strip()
         items = core.display_items(self.snapshot, self.cfg, now) if self.snapshot else []
         try:
-            max_items = max(1, int(self.cfg.get("max_items", 8)))
+            max_items = max(1, int(self.cfg.get("max_items", 6)))
         except (TypeError, ValueError):
-            max_items = 8
+            max_items = 6
         shown, extra = items[:max_items], max(0, len(items) - max_items)
         if not username:
             mode = "setup"
@@ -507,14 +519,14 @@ class AnimeWidget:
                 w.destroy()
             self.rows = []
             if mode == "setup":
-                self._message_row("Conectează-ți lista MyAnimeList: click aici.", C_WATCH,
+                self._message_row("Connect your MyAnimeList: click here.", C_WATCH,
                                   self.open_settings)
             elif mode == "loading":
-                self._message_row("Se încarcă lista ta…")
+                self._message_row("Loading your list…")
             elif mode == "error":
                 self._message_row(str(self.last_error), C_ERR)
             elif mode == "empty":
-                self._message_row("Nimic programat în Watching / Plan to Watch.")
+                self._message_row("Nothing scheduled in Watching / Plan to Watch.")
             else:
                 self._build_rows(shown, extra)
             self._bind_context(self.rows_frame)
@@ -532,14 +544,14 @@ class AnimeWidget:
     def _update_status(self):
         self.btn_refresh.configure(fg=C_WATCH if self.fetching else FG_DIM)
         if self.fetching:
-            text, color = "Se actualizează…", FG_DIM
+            text, color = "Updating…", FG_DIM
         elif self.last_error and self.snapshot:
             when = time.strftime("%H:%M", time.localtime(self.snapshot.get("fetched_at", 0)))
-            text = (f"Offline · date din {when}" if getattr(self.last_error, "offline", False)
+            text = (f"Offline · data from {when}" if getattr(self.last_error, "offline", False)
                     else f"{self.last_error}")
             color = C_ERR
         elif self.snapshot:
-            text = "Actualizat " + time.strftime("%H:%M", time.localtime(self.snapshot.get("fetched_at", 0)))
+            text = "Updated " + time.strftime("%H:%M", time.localtime(self.snapshot.get("fetched_at", 0)))
             color = FG_FAINT
         else:
             text, color = "", FG_FAINT
@@ -591,25 +603,29 @@ class AnimeWidget:
         self._save_cfg()
         self._geo = None
 
-    # ------------------------------------------------------------------ meniu
+    # ------------------------------------------------------------------ menu
     def show_menu(self, e=None):
         m = tk.Menu(self.root, tearoff=0)
         url = ((self.snapshot or {}).get("user") or {}).get("url")
-        m.add_command(label="Reîmprospătează acum", command=self.refresh_now)
-        m.add_command(label="Deschide lista mea", command=lambda: url and webbrowser.open(url),
+        m.add_command(label="Refresh now", command=self.refresh_now)
+        m.add_command(label="Open my list", command=lambda: url and webbrowser.open(url),
                       state="normal" if url else "disabled")
         m.add_separator()
-        m.add_command(label="Setări cont…", command=self.open_settings)
-        m.add_command(label="Opțiuni avansate (config.json)…", command=self.open_config_file)
+        self._var_top = tk.BooleanVar(master=self.root, value=self._on_top())
+        m.add_checkbutton(label="Always on top", variable=self._var_top,
+                          command=lambda: self.set_always_on_top(self._var_top.get()))
         self._var_auto = tk.BooleanVar(master=self.root, value=core.is_autostart())
-        m.add_checkbutton(label="Pornește cu Windows", variable=self._var_auto,
+        m.add_checkbutton(label="Start with Windows", variable=self._var_auto,
                           command=lambda: self.set_autostart(self._var_auto.get()))
         self._var_notif = tk.BooleanVar(master=self.root, value=bool(self.cfg.get("notifications", True)))
-        m.add_checkbutton(label="Notificări", variable=self._var_notif, command=self.toggle_notifications)
-        m.add_command(label="Trimite o notificare de test", command=self.test_notification)
-        m.add_command(label="Resetează poziția", command=self.reset_position)
+        m.add_checkbutton(label="Notifications", variable=self._var_notif, command=self.toggle_notifications)
         m.add_separator()
-        m.add_command(label="Ieșire", command=self.quit)
+        m.add_command(label="Account settings…", command=self.open_settings)
+        m.add_command(label="Advanced options (config.json)…", command=self.open_config_file)
+        m.add_command(label="Send a test notification", command=self.test_notification)
+        m.add_command(label="Reset position", command=self.reset_position)
+        m.add_separator()
+        m.add_command(label="Exit", command=self.quit)
         x = e.x_root if e else self.root.winfo_rootx()
         y = e.y_root if e else self.root.winfo_rooty()
         self.menu_open = True
@@ -627,9 +643,14 @@ class AnimeWidget:
 
     def open_config_file(self):
         try:
-            os.startfile(core.CONFIG_PATH)            # noqa: S606 - deschide in Notepad
+            os.startfile(core.CONFIG_PATH)            # noqa: S606 - opens in Notepad
         except OSError:
             os.startfile(os.path.dirname(core.CONFIG_PATH))
+
+    def set_always_on_top(self, enabled):
+        self.cfg["always_on_top"] = bool(enabled)
+        self._save_cfg()
+        self._apply_topmost()
 
     def set_autostart(self, enabled):
         try:
@@ -650,7 +671,7 @@ class AnimeWidget:
                    "cover": it["cover"], "banner": None}]
         else:
             ev = [{"kind": "test", "media_id": 0, "title": "Anime Widget",
-                   "body": "Notificările funcționează!", "url": None, "cover": None, "banner": None}]
+                   "body": "Notifications are working!", "url": None, "cover": None, "banner": None}]
         self._notify(ev, force=True)
 
     def reset_position(self):
@@ -667,7 +688,7 @@ class AnimeWidget:
         core.save_config(self.cfg)
         self.cfg_mtime = file_mtime(core.CONFIG_PATH)
 
-    # ------------------------------------------------------------------ setari
+    # ------------------------------------------------------------------ settings
     def open_settings(self):
         if self.settings and self.settings.alive():
             self.settings.top.lift()
@@ -679,6 +700,7 @@ class AnimeWidget:
         changed = core.profile_key(cfg) != core.profile_key(self.cfg)
         self.cfg = cfg
         self._save_cfg()
+        self._apply_topmost()
         if autostart is not None:
             self.set_autostart(autostart)
         if changed:
@@ -689,7 +711,7 @@ class AnimeWidget:
         self.refresh_now()
         self.render(force=True)
 
-    # ------------------------------------------------------------------ date
+    # ------------------------------------------------------------------ data
     def start_fetch(self):
         if self.fetching or not (self.cfg.get("username") or "").strip():
             return
@@ -704,13 +726,13 @@ class AnimeWidget:
                 try:
                     core.download_covers(snap, cfg)
                 except Exception:  # noqa: BLE001
-                    log.exception("coperti")
+                    log.exception("covers")
                 self.q.put(("snapshot", (prof, snap)))
             except core.ApiError as err:
                 self.q.put(("error", (prof, err)))
             except Exception as err:  # noqa: BLE001
                 log.exception("fetch")
-                self.q.put(("error", (prof, core.ApiError(f"Eroare neașteptată: {err}"))))
+                self.q.put(("error", (prof, core.ApiError(f"Unexpected error: {err}"))))
 
         threading.Thread(target=work, daemon=True).start()
 
@@ -746,13 +768,13 @@ class AnimeWidget:
             log.exception("save_state")
         self.snapshot = snap
         self.last_error = None
-        log.info("actualizat: %s intrari, %s programate", snap.get("list_count"),
+        log.info("updated: %s entries, %s scheduled", snap.get("list_count"),
                  len(core.display_items(snap, self.cfg, now)))
         if first:
             n = len(core.display_items(snap, self.cfg, now))
-            self._notify([{"kind": "welcome", "media_id": 0, "title": "Anime Widget e activ",
-                           "body": f"Urmăresc {snap.get('list_count', 0)} anime din lista ta "
-                                   f"({n} programate). Te anunț la episoade și sezoane noi.",
+            self._notify([{"kind": "welcome", "media_id": 0, "title": "Anime Widget is running",
+                           "body": f"Tracking {snap.get('list_count', 0)} anime from your list "
+                                   f"({n} scheduled). You'll be notified about new episodes and seasons.",
                            "url": (snap.get("user") or {}).get("url"), "cover": None, "banner": None}])
         elif events:
             self._notify(events)
@@ -762,7 +784,7 @@ class AnimeWidget:
             interval = 3600
         nxt = now + interval
         soon = core.soonest_airing(snap, now)
-        if soon and soon + 300 < nxt:          # reverifica imediat dupa urmatorul episod
+        if soon and soon + 300 < nxt:          # re-check right after the next episode airs
             nxt = max(soon + 300, now + 120)
         self.next_fetch = nxt
         self.photos.clear()
@@ -773,7 +795,7 @@ class AnimeWidget:
             return
         self.fetching = False
         self.last_error = err
-        log.warning("actualizare esuata: %s", err)
+        log.warning("update failed: %s", err)
         self.next_fetch = time.time() + (180 if err.offline else 1800 if err.fatal else 600)
         self.render(force=not self.snapshot)
 
@@ -781,7 +803,7 @@ class AnimeWidget:
         if not events or not (force or self.cfg.get("notifications", True)):
             return
         url = ((self.snapshot or {}).get("user") or {}).get("url")
-        button = "Deschide pe AniList" if self.cfg.get("platform") == "anilist" else "Deschide pe MAL"
+        button = "Open on AniList" if self.cfg.get("platform") == "anilist" else "Open on MAL"
         threading.Thread(target=core.send_events, args=(events, url, button), daemon=True).start()
 
     def _check_config_file(self):
@@ -791,7 +813,7 @@ class AnimeWidget:
         old = self.cfg
         self.cfg = core.load_config()
         self.cfg_mtime = file_mtime(core.CONFIG_PATH)
-        log.info("config.json modificat - reincarc")
+        log.info("config.json changed - reloading")
         if core.profile_key(old) != core.profile_key(self.cfg):
             self.state = core.load_state(self.cfg)
             self.snapshot = None
@@ -803,6 +825,7 @@ class AnimeWidget:
         elif old.get("refresh_minutes") != self.cfg.get("refresh_minutes"):
             self.next_fetch = time.time() + 5
         self._apply_opacity()
+        self._apply_topmost()
         self.photos.clear()
         self._geo = None
         self.render(force=True)
@@ -810,7 +833,7 @@ class AnimeWidget:
     def _tick(self):
         now = time.time()
         try:
-            if now - self.last_tick > 120:            # PC-ul s-a trezit din sleep
+            if now - self.last_tick > 120:            # the PC woke up from sleep
                 self.next_fetch = min(self.next_fetch, now + 20)
             self.last_tick = now
             self._check_config_file()
@@ -831,7 +854,7 @@ class AnimeWidget:
 
 
 # --------------------------------------------------------------------------- #
-# fereastra de setari
+# settings window
 # --------------------------------------------------------------------------- #
 
 class SettingsDialog:
@@ -842,7 +865,7 @@ class SettingsDialog:
         first_run = not (cfg.get("username") or "").strip()
         top = self.top = tk.Toplevel(app.root)
         top.withdraw()
-        top.title("Anime Widget – cont")
+        top.title("Anime Widget – account")
         top.configure(bg=BG_DLG)
         top.resizable(False, False)
         if app.icon_ico:
@@ -857,12 +880,12 @@ class SettingsDialog:
             tk.Label(body, text=text, font=app.f_small, fg=FG_DIM, bg=BG_DLG, anchor="w", **kw).grid(
                 row=row, column=0, sticky="w", pady=px(5), padx=(0, px(12)))
 
-        tk.Label(body, text="Conectează-ți lista de anime", font=app.f_head, fg=FG,
+        tk.Label(body, text="Connect your anime list", font=app.f_head, fg=FG,
                  bg=BG_DLG).grid(row=0, column=0, columnspan=2, sticky="w")
-        tk.Label(body, text="Lista trebuie să fie publică. Nu e nevoie de parolă.",
+        tk.Label(body, text="Your list must be public. No password needed.",
                  font=app.f_sub, fg=FG_FAINT, bg=BG_DLG).grid(row=1, column=0, columnspan=2,
                                                              sticky="w", pady=(px(2), px(12)))
-        label("Platformă", 2)
+        label("Platform", 2)
         self.var_platform = tk.StringVar(master=top, value=cfg.get("platform", "mal"))
         plat = tk.Frame(body, bg=BG_DLG)
         plat.grid(row=2, column=1, sticky="w")
@@ -886,30 +909,35 @@ class SettingsDialog:
         label("MAL Client ID", 4)
         self.var_cid = tk.StringVar(master=top, value=cfg.get("mal_client_id", ""))
         self.e_cid = entry(self.var_cid, 4)
-        self.hint = tk.Label(body, text="Opțional – doar dacă lista ta MAL e privată.\n"
-                                        "Îl obții gratuit de pe myanimelist.net/apiconfig",
+        self.hint = tk.Label(body, text="Optional – only if your MAL list is private.\n"
+                                        "Get one for free at myanimelist.net/apiconfig",
                              font=app.f_tiny, fg=FG_FAINT, bg=BG_DLG, justify="left", cursor="hand2")
         self.hint.grid(row=5, column=1, sticky="w")
         self.hint.bind("<ButtonRelease-1>",
                        lambda e: webbrowser.open("https://myanimelist.net/apiconfig"))
 
+        def check(text, var, row, pady=0):
+            tk.Checkbutton(body, text=text, variable=var, font=app.f_small, bg=BG_DLG, fg=FG,
+                           selectcolor=BG_FIELD, activebackground=BG_DLG, activeforeground=FG,
+                           highlightthickness=0, bd=0).grid(row=row, column=0, columnspan=2,
+                                                            sticky="w", pady=(pady, 0))
+
         self.var_auto = tk.BooleanVar(master=top, value=True if first_run else core.is_autostart())
-        tk.Checkbutton(body, text="Pornește automat cu Windows", variable=self.var_auto,
-                       font=app.f_small, bg=BG_DLG, fg=FG, selectcolor=BG_FIELD,
-                       activebackground=BG_DLG, activeforeground=FG, highlightthickness=0,
-                       bd=0).grid(row=6, column=0, columnspan=2, sticky="w", pady=(px(12), 0))
+        check("Start automatically with Windows", self.var_auto, 6, px(12))
+        self.var_top = tk.BooleanVar(master=top, value=bool(cfg.get("always_on_top", False)))
+        check("Always on top (stay visible above other windows)", self.var_top, 7, px(4))
 
         self.status = tk.Label(body, text="", font=app.f_small, fg=FG_DIM, bg=BG_DLG,
                                justify="left", wraplength=px(380))
-        self.status.grid(row=7, column=0, columnspan=2, sticky="w", pady=(px(10), 0))
+        self.status.grid(row=8, column=0, columnspan=2, sticky="w", pady=(px(10), 0))
 
         btns = tk.Frame(body, bg=BG_DLG)
-        btns.grid(row=8, column=0, columnspan=2, sticky="e", pady=(px(12), 0))
-        self.b_cancel = tk.Button(btns, text="Anulează", command=self.close, font=app.f_small,
+        btns.grid(row=9, column=0, columnspan=2, sticky="e", pady=(px(12), 0))
+        self.b_cancel = tk.Button(btns, text="Cancel", command=self.close, font=app.f_small,
                                   bg=BG_FIELD, fg=FG, activebackground=BG_HOVER, activeforeground=FG,
                                   relief="flat", bd=0, padx=px(14), pady=px(5), cursor="hand2")
         self.b_cancel.pack(side="right")
-        self.b_save = tk.Button(btns, text="Salvează", command=self.save, font=app.f_small,
+        self.b_save = tk.Button(btns, text="Save", command=self.save, font=app.f_small,
                                 bg=C_WATCH, fg="#0b1620", activebackground="#68c6f5",
                                 activeforeground="#0b1620", relief="flat", bd=0,
                                 padx=px(16), pady=px(5), cursor="hand2")
@@ -920,7 +948,7 @@ class SettingsDialog:
         top.protocol("WM_DELETE_WINDOW", self.close)
         self._toggle()
         top.update_idletasks()
-        try:   # bara de titlu intunecata (Windows 11)
+        try:   # dark title bar (Windows 11)
             hwnd = user32.GetParent(top.winfo_id()) or top.winfo_id()
             dark = ctypes.c_int(1)
             ctypes.windll.dwmapi.DwmSetWindowAttribute(wt.HWND(hwnd), 20, ctypes.byref(dark), 4)
@@ -947,12 +975,13 @@ class SettingsDialog:
     def save(self):
         user = self.var_user.get().strip()
         if not user:
-            self.status.configure(text="Scrie username-ul.", fg=C_ERR)
+            self.status.configure(text="Enter your username.", fg=C_ERR)
             return
         cfg = dict(self.app.cfg, platform=self.var_platform.get(), username=user,
-                   mal_client_id=self.var_cid.get().strip())
+                   mal_client_id=self.var_cid.get().strip(),
+                   always_on_top=bool(self.var_top.get()))
         auto = bool(self.var_auto.get())
-        self.status.configure(text="Verific contul…", fg=FG_DIM)
+        self.status.configure(text="Checking account…", fg=FG_DIM)
         self.b_save.configure(state="disabled")
 
         def work():
@@ -997,20 +1026,20 @@ def main():
     mutex = single_instance()
     if mutex is None:
         try:
-            core.show_toast("Anime Widget rulează deja",
-                            "Îl găsești pe desktop (apasă Win+D).")
+            core.show_toast("Anime Widget is already running",
+                            "Find it on your desktop (press Win+D).")
         except Exception:  # noqa: BLE001
             pass
         return
     _png, ico = ensure_icon_files()
-    log.info("pornit (v%s, Pillow=%s)", core.VERSION, HAVE_PIL)
+    log.info("started (v%s, Pillow=%s)", core.VERSION, HAVE_PIL)
     while True:
         app = AnimeWidget(ico)
         app.run()
         if app.exit_requested:
             break
-        # fereastra a fost distrusa din exterior (ex. explorer.exe repornit) -> o refacem
-        log.warning("fereastra inchisa din exterior - repornesc in 5 s")
+        # the window was destroyed from outside (e.g. explorer.exe restarted) -> rebuild it
+        log.warning("window closed from outside - restarting in 5 s")
         time.sleep(5)
 
 

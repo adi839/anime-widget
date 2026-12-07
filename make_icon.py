@@ -1,4 +1,4 @@
-"""Genereaza icon.png / icon.ico pentru widget (necesita Pillow)."""
+"""Generates icon.png / icon.ico for the widget (requires Pillow)."""
 from PIL import Image, ImageDraw
 
 
@@ -26,4 +26,4 @@ if __name__ == "__main__":
     icon = draw_icon(256)
     icon.save("icon.png")
     icon.save("icon.ico", sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)])
-    print("icon.png + icon.ico generate")
+    print("icon.png + icon.ico generated")

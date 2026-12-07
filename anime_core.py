@@ -1,14 +1,14 @@
 """
-anime_core.py - logica widgetului (fara interfata grafica).
+anime_core.py - widget logic (no GUI).
 
-  * configurare + stare (in %APPDATA%\\AnimeWidget)
-  * citirea listei de pe MyAnimeList (lista publica, fara cheie API) sau AniList
-  * datele de difuzare (countdown, episoade, sezoane noi) vin de la AniList,
-    care leaga fiecare anime de ID-ul lui de pe MyAnimeList
-  * detectarea episoadelor noi / premierelor / sezoanelor noi anuntate
-  * notificari native Windows (toast) prin PowerShell + WinRT
+  * config + state (stored in %APPDATA%\\AnimeWidget)
+  * reads your list from MyAnimeList (public list, no API key) or AniList
+  * airing data (countdown, episodes, new seasons) comes from AniList,
+    which links every anime to its MyAnimeList ID
+  * detects new episodes / premieres / newly announced seasons
+  * native Windows notifications (toast) via PowerShell + WinRT
 
-Foloseste doar biblioteca standard Python.
+Uses only the Python standard library.
 """
 from __future__ import annotations
 
@@ -28,7 +28,7 @@ from datetime import datetime
 from xml.sax.saxutils import escape
 
 APP_NAME = "Anime Widget"
-APP_ID = "Anime Widget"                # AppUserModelID = numele afisat in antetul notificarii
+APP_ID = "Anime Widget"                # AppUserModelID = name shown in the notification header
 VERSION = "1.0"
 
 ANILIST_GQL = "https://graphql.anilist.co"
@@ -45,22 +45,23 @@ LOG_PATH = os.path.join(DATA_DIR, "widget.log")
 log = logging.getLogger("anime_widget")
 
 DEFAULT_CONFIG = {
-    "platform": "mal",              # "mal" (MyAnimeList) sau "anilist"
+    "platform": "mal",              # "mal" (MyAnimeList) or "anilist"
     "username": "",
-    "mal_client_id": "",            # optional; doar daca lista publica MAL nu poate fi citita
-    "refresh_minutes": 60,          # cat de des verifica listele (minute)
+    "mal_client_id": "",            # optional; only if your public MAL list can't be read
+    "refresh_minutes": 60,          # how often the lists are checked (minutes)
     "title_language": "romaji",     # romaji | english | native
-    "max_items": 6,                 # cate randuri arata widgetul
+    "max_items": 6,                 # how many rows the widget shows
     "show_covers": True,
-    "show_sequels": True,           # arata si sezoanele noi anuntate (care nu sunt in lista ta)
+    "show_sequels": True,           # also show announced seasons that aren't in your list yet
     "notifications": True,
-    "notify_every_episode": True,   # notificare la fiecare episod nou din Watching
-    "notify_premieres": True,       # notificare la primul episod (Watching / Plan to Watch / sezon nou)
-    "notify_sequels": True,         # notificare cand e anuntat un sezon nou
+    "notify_every_episode": True,   # notify on every new episode of a Watching anime
+    "notify_premieres": True,       # notify on episode 1 (Watching / Plan to Watch / new season)
+    "notify_sequels": True,         # notify when a new season is announced
     "sequel_formats": ["TV", "TV_SHORT", "ONA", "MOVIE"],
+    "always_on_top": False,         # True = stays visible above all windows; False = sits on the desktop
     "opacity": 0.92,
     "width": 340,
-    "position": None,               # [x, y_jos] in pixeli; null = coltul stanga-jos
+    "position": None,               # [x, y_bottom] in pixels; null = bottom-left corner
 }
 
 DISPLAY_LISTS = ("CURRENT", "REPEATING", "PLANNING")                   # Watching + Plan to Watch
@@ -68,10 +69,10 @@ SEQUEL_SOURCE_LISTS = ("CURRENT", "REPEATING", "PLANNING", "COMPLETED", "PAUSED"
 FETCH_LISTS = SEQUEL_SOURCE_LISTS + ("DROPPED",)
 UPCOMING = ("RELEASING", "NOT_YET_RELEASED")
 MAX_SEQUEL_DEPTH = 3
-FAR = 9.0e9            # cheie de sortare pentru "fara data"
+FAR = 9.0e9            # sort key for "no date"
 
 # --------------------------------------------------------------------------- #
-# fisiere
+# files
 # --------------------------------------------------------------------------- #
 
 def _read_json(path, default):
@@ -129,8 +130,8 @@ def save_state(st):
 class ApiError(Exception):
     def __init__(self, message, *, offline=False, fatal=False):
         super().__init__(message)
-        self.offline = offline      # fara internet -> reincearca curand
-        self.fatal = fatal          # problema de configurare (user gresit, lista privata...)
+        self.offline = offline      # no internet -> retry soon
+        self.fatal = fatal          # configuration problem (wrong user, private list...)
 
 
 _req_lock = threading.Lock()
@@ -160,20 +161,20 @@ def _error_from(code, body, url):
     host = urllib.parse.urlsplit(url).hostname or ""
     if host == "graphql.anilist.co":
         if "private" in low:
-            return ApiError("Lista AniList este privată", fatal=True)
+            return ApiError("This AniList list is private", fatal=True)
         if code == 404 or "not found" in low:
-            return ApiError("Utilizatorul nu a fost găsit pe AniList", fatal=True)
+            return ApiError("User not found on AniList", fatal=True)
     elif host == "myanimelist.net" and code in (400, 403, 404):
-        # lista publica (load.json) raspunde 400 "invalid request" si la user inexistent, si la lista privata
-        return ApiError("Utilizator MAL inexistent sau listă privată", fatal=True)
+        # the public list (load.json) answers 400 "invalid request" both for an unknown user and a private list
+        return ApiError("MAL user not found or list is private", fatal=True)
     elif host.endswith("myanimelist.net"):
         if code == 404:
-            return ApiError("Utilizatorul nu a fost găsit pe MyAnimeList", fatal=True)
+            return ApiError("User not found on MyAnimeList", fatal=True)
         if code == 403 and host == "api.myanimelist.net":
-            return ApiError("Lista MyAnimeList este privată", fatal=True)
+            return ApiError("This MyAnimeList list is private", fatal=True)
         if code in (400, 401) and host == "api.myanimelist.net":
-            return ApiError("MAL a refuzat cererea – verifică Client ID-ul", fatal=True)
-    return ApiError(f"Eroare de la server ({code}{': ' + msg[:80] if msg else ''})")
+            return ApiError("MAL rejected the request – check your Client ID", fatal=True)
+    return ApiError(f"Server error ({code}{': ' + msg[:80] if msg else ''})")
 
 
 def http_json(url, *, payload=None, headers=None, timeout=25, retries=3):
@@ -201,7 +202,7 @@ def http_json(url, *, payload=None, headers=None, timeout=25, retries=3):
                     delay = int(e.headers.get("Retry-After") or 30)
                 except ValueError:
                     delay = 30
-                log.info("429 de la %s, astept %ss", url, delay)
+                log.info("429 from %s, waiting %ss", url, delay)
                 time.sleep(min(max(delay, 1), 65) + 1)
                 continue
             if e.code >= 500 and attempt < retries - 1:
@@ -213,7 +214,7 @@ def http_json(url, *, payload=None, headers=None, timeout=25, retries=3):
             if attempt < retries - 1:
                 time.sleep(4 * (attempt + 1))
     reason = getattr(last, "reason", None) or last
-    raise ApiError(f"Fără conexiune ({reason})", offline=True)
+    raise ApiError(f"No connection ({reason})", offline=True)
 
 
 def download(url, path, timeout=20):
@@ -270,7 +271,7 @@ def anilist(query, variables):
 
 
 def fetch_media(ids, by_mal=False):
-    """Detalii AniList pentru o lista de ID-uri (AniList sau MAL), in loturi de 50."""
+    """AniList details for a list of IDs (AniList or MAL), in batches of 50."""
     ids = list(dict.fromkeys(i for i in ids if i))
     query = Q_MEDIA % ("idMal_in" if by_mal else "id_in", _MEDIA_FIELDS)
     out = []
@@ -303,21 +304,21 @@ def _fetch_anilist_entries(username):
 # MyAnimeList
 # --------------------------------------------------------------------------- #
 
-# statusurile din lista publica MAL (load.json)
+# statuses used by the public MAL list (load.json)
 _MAL_NUM_STATUS = {1: "CURRENT", 2: "COMPLETED", 3: "PAUSED", 4: "DROPPED", 6: "PLANNING"}
-# statusurile din API-ul oficial MAL v2
+# statuses used by the official MAL API v2
 _MAL_STR_STATUS = {"watching": "CURRENT", "completed": "COMPLETED", "on_hold": "PAUSED",
                    "dropped": "DROPPED", "plan_to_watch": "PLANNING"}
 
 
 def _mal_public_list(username):
-    """Lista publica de pe myanimelist.net – fara cont de dezvoltator / cheie API."""
+    """The public list on myanimelist.net – no developer account / API key needed."""
     wanted, offset = {}, 0
     base = f"https://myanimelist.net/animelist/{urllib.parse.quote(username)}/load.json"
-    for _ in range(40):                       # max 12 000 de intrari
+    for _ in range(40):                       # up to 12,000 entries
         page = http_json(f"{base}?status=7&offset={offset}")
         if not isinstance(page, list):
-            raise ApiError("Răspuns neașteptat de la MyAnimeList")
+            raise ApiError("Unexpected response from MyAnimeList")
         for it in page:
             st = _MAL_NUM_STATUS.get(it.get("status"))
             if st == "CURRENT" and it.get("is_rewatching"):
@@ -331,7 +332,7 @@ def _mal_public_list(username):
 
 
 def _mal_api_list(username, client_id):
-    """Varianta prin API-ul oficial MAL (necesita Client ID gratuit)."""
+    """Fallback through the official MAL API (needs a free Client ID)."""
     wanted, pages = {}, 0
     url = (f"{MAL_API}/users/{urllib.parse.quote(username)}/animelist?"
            + urllib.parse.urlencode({"fields": "list_status", "limit": 1000, "nsfw": "true"}))
@@ -356,11 +357,11 @@ def _fetch_mal_entries(username, client_id=""):
         if e.offline:
             raise
         if not client_id:
-            if e.fatal:          # ex. utilizator inexistent
+            if e.fatal:          # e.g. unknown user
                 raise
-            raise ApiError(f"Nu pot citi lista MAL ({e}). Dacă e privată, pune un "
-                           "MAL Client ID în Setări.", fatal=True) from None
-        log.info("load.json a esuat (%s), incerc API-ul oficial MAL", e)
+            raise ApiError(f"Can't read the MAL list ({e}). If it's private, add a "
+                           "MAL Client ID in Settings.", fatal=True) from None
+        log.info("load.json failed (%s), trying the official MAL API", e)
         wanted = _mal_api_list(username, client_id)
     entries, seen = [], set()
     for m in fetch_media(list(wanted), by_mal=True):
@@ -375,10 +376,10 @@ def _fetch_mal_entries(username, client_id=""):
 
 
 def validate_account(cfg):
-    """Verificare rapida din fereastra de setari. Ridica ApiError daca nu merge."""
+    """Quick check used by the settings window. Raises ApiError if it doesn't work."""
     user = (cfg.get("username") or "").strip()
     if not user:
-        raise ApiError("Scrie username-ul", fatal=True)
+        raise ApiError("Enter your username", fatal=True)
     if cfg.get("platform") == "anilist":
         anilist(Q_USER, {"n": user})
         return
@@ -394,7 +395,7 @@ def validate_account(cfg):
 
 
 # --------------------------------------------------------------------------- #
-# snapshot = tot ce afiseaza widgetul + ce urmaresc notificarile
+# snapshot = everything the widget shows + everything notifications track
 # --------------------------------------------------------------------------- #
 
 def norm_media(m):
@@ -425,7 +426,7 @@ def _sequel_nodes(m):
 def fetch_snapshot(cfg):
     user = (cfg.get("username") or "").strip()
     if not user:
-        raise ApiError("Setează username-ul (click dreapta → Setări cont)", fatal=True)
+        raise ApiError("Set your username (right-click → Account settings)", fatal=True)
     if cfg.get("platform") == "anilist":
         raw, info = _fetch_anilist_entries(user)
     else:
@@ -435,8 +436,8 @@ def fetch_snapshot(cfg):
     entries = [{"list": st, "progress": prog, "media": norm_media(m)}
                for st, prog, m in raw if st in DISPLAY_LISTS]
 
-    # sezoane noi: urmarim lantul de relatii SEQUEL pornind de la tot ce e in lista
-    # (inclusiv Completed), pana la sezoanele care NU sunt in lista ta.
+    # new seasons: follow the chain of SEQUEL relations starting from everything in
+    # your list (Completed included) up to the seasons that are NOT in your list.
     parent, frontier = {}, []
     for st, _, m in raw:
         if st not in SEQUEL_SOURCE_LISTS:
@@ -471,11 +472,11 @@ def fetch_snapshot(cfg):
 
 
 # --------------------------------------------------------------------------- #
-# formatare (romana)
+# formatting
 # --------------------------------------------------------------------------- #
 
-MONTHS = ["ian.", "feb.", "mar.", "apr.", "mai", "iun.", "iul.", "aug.", "sept.", "oct.", "nov.", "dec."]
-WEEKDAYS = ["Lun", "Mar", "Mie", "Joi", "Vin", "Sâm", "Dum"]
+MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
 
 
 def pick_title(title, lang="romaji"):
@@ -493,14 +494,14 @@ def media_url(m, platform):
 def fmt_countdown(secs):
     secs = int(secs)
     if secs <= 0:
-        return "acum"
+        return "now"
     d, r = divmod(secs, 86400)
     h, r = divmod(r, 3600)
     m = r // 60
     if d >= 7:
-        return f"{d}z"
+        return f"{d}d"
     if d:
-        return f"{d}z {h}h"
+        return f"{d}d {h}h"
     if h:
         return f"{h}h {m:02d}m"
     return f"{max(m, 1)}m"
@@ -511,20 +512,20 @@ def fmt_airing(ts, now):
     delta = (dt.date() - datetime.fromtimestamp(now).date()).days
     hm = dt.strftime("%H:%M")
     if delta == 0:
-        return f"azi {hm}"
+        return f"today {hm}"
     if delta == 1:
-        return f"mâine {hm}"
+        return f"tomorrow {hm}"
     if delta == -1:
-        return f"ieri {hm}"
+        return f"yesterday {hm}"
     if 1 < delta < 7:
         return f"{WEEKDAYS[dt.weekday()]} {hm}"
-    return f"{dt.day} {MONTHS[dt.month - 1]} {hm}"
+    return f"{MONTHS[dt.month - 1]} {dt.day} {hm}"
 
 
 def fmt_start(start):
     y, m, d = (start or {}).get("year"), (start or {}).get("month"), (start or {}).get("day")
     if y and m and d:
-        return f"{d} {MONTHS[m - 1]} {y}"
+        return f"{MONTHS[m - 1]} {d}, {y}"
     if y and m:
         return f"{MONTHS[m - 1]} {y}"
     if y:
@@ -533,7 +534,7 @@ def fmt_start(start):
 
 
 def start_ts(start):
-    """(timestamp, data_exacta?) pentru sortare."""
+    """(timestamp, exact_date?) used for sorting."""
     y, m, d = (start or {}).get("year"), (start or {}).get("month"), (start or {}).get("day")
     try:
         if y and m and d:
@@ -548,11 +549,11 @@ def start_ts(start):
 
 
 # --------------------------------------------------------------------------- #
-# ce arata widgetul
+# what the widget shows
 # --------------------------------------------------------------------------- #
 
 def aired_count(m, now, prev=None):
-    """Cate episoade au aparut pana acum (folosind ora exacta de difuzare)."""
+    """How many episodes have aired so far (using the exact airing time)."""
     nxt = m.get("next")
     if nxt:
         n = nxt["episode"] if now >= nxt["airingAt"] else nxt["episode"] - 1
@@ -570,12 +571,12 @@ def _make_item(m, kind, progress, parent_title, cfg, now):
     nxt, eps = m.get("next"), m.get("episodes")
     parts, badge = [], None
     if kind == "SEQUEL":
-        parts.append("Sezon nou")
+        parts.append("New season")
     if nxt:
         at = nxt["airingAt"]
         left = at - now
         if left <= 0:
-            countdown, urgency = "a apărut", "aired"
+            countdown, urgency = "aired", "aired"
         else:
             countdown = fmt_countdown(left)
             urgency = "soon" if left < 3600 else "today" if left < 86400 else "later"
@@ -584,22 +585,22 @@ def _make_item(m, kind, progress, parent_title, cfg, now):
         sort = float(at)
     elif m.get("status") == "RELEASING":
         countdown, urgency, sort = "—", "tba", FAR
-        parts.append("În difuzare")
+        parts.append("Airing")
     else:
         ts, exact = start_ts(m.get("start"))
         label = fmt_start(m.get("start"))
-        parts.append(f"Premieră {label}" if label else "Dată neanunțată")
+        parts.append(f"Premieres {label}" if label else "Date TBA")
         if ts and exact and ts > now:
             countdown, urgency = fmt_countdown(ts - now), "later"
         elif ts and exact:
-            countdown, urgency = "curând", "today"
+            countdown, urgency = "soon", "today"
         else:
             countdown, urgency = "TBA", "tba"
         sort = ts if ts else FAR + 1
     if kind in ("CURRENT", "REPEATING") and (nxt or m.get("status") == "FINISHED"):
         behind = aired_count(m, now) - (progress or 0)
         if behind > 0:
-            badge = f"+{behind} noi"
+            badge = f"+{behind} new"
     return {
         "id": m["id"], "kind": kind,
         "title": pick_title(m.get("title"), lang),
@@ -643,12 +644,12 @@ def soonest_airing(snapshot, now=None):
 
 
 # --------------------------------------------------------------------------- #
-# evenimente pentru notificari
+# notification events
 # --------------------------------------------------------------------------- #
 
 def compute_events(snapshot, state, cfg, now=None):
-    """Compara snapshot-ul cu ce stim deja si intoarce evenimentele noi.
-    Actualizeaza `state` in loc. La prima rulare (initialized=False) doar memoreaza."""
+    """Compare the snapshot with what we already know and return the new events.
+    Updates `state` in place. On the first run (initialized=False) it only records."""
     now = time.time() if now is None else now
     if not snapshot:
         return []
@@ -681,17 +682,17 @@ def compute_events(snapshot, state, cfg, now=None):
         name = pick_title(m.get("title"), lang)
         if prev == 0 and cfg.get("notify_premieres", True):
             if m.get("format") == "MOVIE":
-                ev("premiere", m, f"Lansare: {name}", "Filmul a fost lansat!")
+                ev("premiere", m, f"Released: {name}", "The movie is out!")
             elif kind == "SEQUEL":
-                ev("premiere", m, f"Sezon nou: {name}",
-                   f"Primul episod a apărut! (continuarea pentru {pick_title(ptitle, lang)})")
+                ev("premiere", m, f"New season: {name}",
+                   f"Episode 1 is out! (sequel to {pick_title(ptitle, lang)})")
             else:
-                ev("premiere", m, f"Premieră: {name}", "Primul episod a apărut!")
+                ev("premiere", m, f"Premiere: {name}", "Episode 1 is out!")
         elif kind in ("CURRENT", "REPEATING") and cfg.get("notify_every_episode", True):
             eps = m.get("episodes")
             tot = f"/{eps}" if eps else ""
-            body = (f"Episodul {a}{tot} a apărut" if a - prev == 1
-                    else f"Episoadele {prev + 1}–{a}{tot} au apărut")
+            body = (f"Episode {a}{tot} is out" if a - prev == 1
+                    else f"Episodes {prev + 1}–{a}{tot} are out")
             ev("episode", m, name, body)
 
     for s in snapshot.get("sequels") or []:
@@ -703,26 +704,26 @@ def compute_events(snapshot, state, cfg, now=None):
             name = pick_title(m.get("title"), lang)
             parent = pick_title(s.get("parent_title"), lang)
             if m.get("status") == "RELEASING":
-                when = "Este deja în difuzare!"
+                when = "Already airing!"
             elif m.get("next"):
-                when = "Premieră " + fmt_airing(m["next"]["airingAt"], now)
+                when = "Premieres " + fmt_airing(m["next"]["airingAt"], now)
             else:
                 label = fmt_start(m.get("start"))
-                when = f"Premieră: {label}" if label else "Data lansării: neanunțată"
-            ev("sequel", m, f"Sezon nou anunțat: {name}", f"Continuarea pentru {parent}. {when}")
+                when = f"Premieres {label}" if label else "Release date: TBA"
+            ev("sequel", m, f"New season announced: {name}", f"Sequel to {parent}. {when}")
     state["known_sequels"] = sorted(known)
     return events
 
 
 def prune_state(snapshot, state):
-    """Pastreaza in stare doar ce mai e urmarit (dupa un fetch reusit)."""
+    """Keep only what is still tracked (after a successful fetch)."""
     ids = {str(e["media"]["id"]) for e in snapshot.get("entries") or []}
     ids |= {str(s["media"]["id"]) for s in snapshot.get("sequels") or []}
     state["aired"] = {k: v for k, v in state.get("aired", {}).items() if k in ids}
 
 
 # --------------------------------------------------------------------------- #
-# imagini locale (coperti / bannere)
+# local images (covers / banners)
 # --------------------------------------------------------------------------- #
 
 def image_path(media_id, url, suffix=""):
@@ -739,19 +740,19 @@ def ensure_image(media_id, url, suffix=""):
     if not os.path.exists(path):
         try:
             download(url, path)
-        except Exception as e:  # noqa: BLE001 - o imagine lipsa nu e grava
-            log.warning("nu am putut descarca %s: %s", url, e)
+        except Exception as e:  # noqa: BLE001 - a missing image is not a big deal
+            log.warning("could not download %s: %s", url, e)
             return None
     return path
 
 
 def download_covers(snapshot, cfg):
-    for it in display_items(snapshot, cfg)[: max(int(cfg.get("max_items", 8)), 1) + 4]:
+    for it in display_items(snapshot, cfg)[: max(int(cfg.get("max_items", 6)), 1) + 4]:
         ensure_image(it["id"], it["cover"])
 
 
 # --------------------------------------------------------------------------- #
-# notificari Windows (toast)
+# Windows notifications (toast)
 # --------------------------------------------------------------------------- #
 
 CREATE_NO_WINDOW = 0x08000000
@@ -761,7 +762,7 @@ def _x(s):
     return escape(str(s), {'"': "&quot;"})
 
 
-def toast_xml(title, body, url=None, logo=None, hero=None, button="Deschide"):
+def toast_xml(title, body, url=None, logo=None, hero=None, button="Open"):
     launch = f' activationType="protocol" launch="{_x(url)}"' if url else ""
     imgs = ""
     if hero:
@@ -777,7 +778,7 @@ def toast_xml(title, body, url=None, logo=None, hero=None, button="Deschide"):
             f'{actions}<audio src="ms-winsoundevent:Notification.Default"/></toast>')
 
 
-def show_toast(title, body, url=None, logo=None, hero=None, button="Deschide"):
+def show_toast(title, body, url=None, logo=None, hero=None, button="Open"):
     xml = toast_xml(title, body, url, logo, hero, button)
     script = (
         "$ErrorActionPreference = 'Stop'\n"
@@ -797,27 +798,27 @@ def show_toast(title, body, url=None, logo=None, hero=None, button="Deschide"):
                      stderr=subprocess.DEVNULL, creationflags=CREATE_NO_WINDOW)
 
 
-def send_events(events, profile_url=None, button="Deschide"):
-    """Trimite notificarile (ruleaza intr-un thread separat)."""
+def send_events(events, profile_url=None, button="Open"):
+    """Send the notifications (runs in a separate thread)."""
     if not events:
         return
     if len(events) > 4:
         lines = [e["title"] for e in events[:3]]
-        show_toast(f"{len(events)} noutăți anime", "\n".join(lines) + "\n…", profile_url, button=button)
+        show_toast(f"{len(events)} anime updates", "\n".join(lines) + "\n…", profile_url, button=button)
         return
     for e in events:
         try:
             logo = ensure_image(e["media_id"], e.get("cover"))
             hero = ensure_image(e["media_id"], e.get("banner"), "_banner")
             show_toast(e["title"], e["body"], e.get("url"), logo, hero, button)
-            log.info("notificare: %s – %s", e["title"], e["body"])
+            log.info("notification: %s – %s", e["title"], e["body"])
         except Exception:  # noqa: BLE001
-            log.exception("notificarea a esuat")
+            log.exception("notification failed")
         time.sleep(0.8)
 
 
 # --------------------------------------------------------------------------- #
-# pornire automata cu Windows (HKCU\...\Run, fara admin)
+# start with Windows (HKCU\...\Run, no admin needed)
 # --------------------------------------------------------------------------- #
 
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"

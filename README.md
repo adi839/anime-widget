@@ -1,139 +1,146 @@
-# Anime Widget pentru Windows 11
+# Anime Widget for Windows 11
 
-<img src="docs/screenshot.png" alt="Anime Widget pe desktop" width="340" align="right">
+<img src="docs/screenshot.png" alt="Anime Widget on the desktop" width="340" align="right">
 
-Un widget mic, întunecat și semi-transparent, pe care îl ții în colțul din stânga-jos al
-desktopului, deasupra zonei de vreme din taskbar. Arată anime-urile din **Watching** și
-**Plan to Watch** de pe MyAnimeList care urmează să apară sau au episoade noi, cu
-countdown. Pe lângă asta îți trimite **notificări native Windows** pentru:
+A small, dark, semi-transparent desktop widget that sits in the bottom-left corner of your
+screen, right above the weather area of the taskbar. It shows the anime from your
+**Watching** and **Plan to Watch** lists on MyAnimeList that are about to air or have new
+episodes, each with a countdown. It also sends **native Windows notifications** for:
 
-- **episod nou** dintr-un anime din Watching, chiar la ora difuzării;
-- **premieră**: primul episod dintr-un anime din Watching / Plan to Watch;
-- **sezon nou anunțat** (sequel) pentru orice anime din lista ta (Watching, Plan to Watch,
-  Completed, On-Hold), inclusiv lanțuri de tipul S1 → S2 → S3;
-- **premiera sezonului nou**.
+- **a new episode** of an anime you're watching, right when it airs;
+- **a premiere**: episode 1 of an anime in Watching / Plan to Watch;
+- **a newly announced season** (sequel) of any anime in your list (Watching, Plan to
+  Watch, Completed, On-Hold), following chains like S1 → S2 → S3;
+- **the premiere of that new season**.
 
-Nu ai nevoie de cont de dezvoltator, cheie API sau parolă. Ajunge username-ul de MAL,
-iar lista trebuie să fie publică (setarea implicită pe MAL).
+You don't need a developer account, an API key or a password. Your MAL username is
+enough, as long as your list is public (the MAL default).
 
-## Cum funcționează
+## How it works
 
-| Ce | De unde |
+| What | Where it comes from |
 |---|---|
-| Lista ta (status, episoade văzute) | lista publică de pe `myanimelist.net` |
-| Ora exactă a episoadelor, sezoane noi, coperți | API-ul public AniList (fiecare anime e legat de ID-ul MAL) |
-| Notificări | Windows toast (WinRT), prin PowerShell-ul inclus în Windows |
+| Your list (status, episodes watched) | your public list on `myanimelist.net` |
+| Exact airing times, new seasons, covers | the public AniList API (every anime is linked to its MAL ID) |
+| Notifications | Windows toast notifications (WinRT), through the PowerShell built into Windows |
 
-Verificarea completă rulează la fiecare **60 de minute** (se poate schimba). Notificările
-pentru episoade vin **la minut**, pentru că widgetul cunoaște dinainte ora difuzării și nu
-așteaptă următoarea verificare.
+A full check runs every **60 minutes** (configurable). Episode notifications arrive **on
+the minute**, because the widget already knows the airing time and doesn't wait for the
+next check.
 
-## Instalare (o singură dată)
+## Installation (one time)
 
-1. Descarcă proiectul: butonul verde **Code → Download ZIP** de pe GitHub, apoi
-   dezarhivează-l unde vrei, de exemplu în Documente. Merge și cu
-   `git clone`.
-2. Dă dublu-click pe **`install.bat`**. Scriptul:
-   - verifică dacă ai Python. Dacă nu, îl instalează cu `winget` (Python 3.12 de pe
-     python.org, doar pentru utilizatorul tău, fără drepturi de administrator), după ce te
-     întreabă;
-   - instalează Pillow (pentru coperți) și PyInstaller într-un mediu separat (`.venv`);
-   - construiește **`AnimeWidget.exe`** și îl copiază în
-     `%LOCALAPPDATA%\Programs\AnimeWidget`;
-   - pune o scurtătură „Anime Widget” în meniul Start și pornește widgetul.
-3. La prima pornire se deschide fereastra **„Conectează-ți lista de anime”**:
-   - Platformă: **MyAnimeList**
-   - Username: numele tău de pe MAL
-   - Lasă bifat **„Pornește automat cu Windows”** dacă vrei să pornească singur
-   - Apasă **Salvează**. Primești o notificare „Anime Widget e activ”.
+1. Download the project: the green **Code → Download ZIP** button on GitHub, then unzip it
+   wherever you like, for example in Documents. `git clone` works too.
+2. Double-click **`install.bat`**. The script:
+   - checks whether Python is installed. If it isn't, it asks first, then installs it with
+     `winget` (Python 3.12 from python.org, for your user only, no admin rights);
+   - installs Pillow (for covers) and PyInstaller in a separate environment (`.venv`);
+   - builds **`AnimeWidget.exe`** and copies it to `%LOCALAPPDATA%\Programs\AnimeWidget`;
+   - adds an "Anime Widget" shortcut to the Start menu and starts the widget.
+3. On first launch the **"Connect your anime list"** window opens:
+   - Platform: **MyAnimeList**
+   - Username: your MAL username
+   - Keep **"Start automatically with Windows"** checked if you want it to start on its own
+   - Check **"Always on top"** if you want it to stay visible above your windows
+   - Click **Save**. You'll get an "Anime Widget is running" notification.
 
-## Pornire automată cu Windows
+## Start with Windows
 
-Ai trei variante, alege una:
+Pick one of these:
 
-**A. Din widget (cea mai simplă).** Click dreapta pe widget → bifează **„Pornește cu
-Windows”**. Asta scrie `AnimeWidget.exe` în
-`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, adică lista de programe de pornire a
-utilizatorului tău. Nu cere drepturi de administrator. Ca să oprești pornirea automată,
-debifezi aceeași opțiune.
+**A. From the widget (easiest).** Right-click the widget → check **"Start with Windows"**.
+This adds `AnimeWidget.exe` to
+`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, your user's list of startup programs.
+No admin rights needed. To turn it off, uncheck the same option.
 
-**B. Din folderul Startup (manual).**
-1. Apasă `Win + R`, scrie `shell:startup` și apasă Enter. Se deschide folderul Startup.
-2. Într-o altă fereastră deschide `%LOCALAPPDATA%\Programs\AnimeWidget`.
-3. Click dreapta pe `AnimeWidget.exe` → **Show more options** → **Create shortcut**, apoi
-   mută scurtătura în folderul Startup.
+**B. From the Startup folder (manual).**
+1. Press `Win + R`, type `shell:startup` and press Enter. The Startup folder opens.
+2. In another window, open `%LOCALAPPDATA%\Programs\AnimeWidget`.
+3. Right-click `AnimeWidget.exe` → **Show more options** → **Create shortcut**, then move the
+   shortcut into the Startup folder.
 
-Folosește doar una dintre variantele A și B. Și dacă le pornești pe amândouă, rulează o
-singură instanță.
+Use only one of A and B. Even if both are on, only one instance runs.
 
-**Verificare.** Deschide Task Manager (`Ctrl + Shift + Esc`) → **Startup apps**. Acolo
-trebuie să apară „AnimeWidget” cu Enabled. Tot de acolo îl poți dezactiva.
+**Check it.** Open Task Manager (`Ctrl + Shift + Esc`) → **Startup apps**. "AnimeWidget"
+should be listed as Enabled. You can also disable it from there.
 
-## Folosire
+## Usage
 
-- **Click pe un anime**: se deschide pagina lui pe MyAnimeList.
-- **Trage de antet** (zona cu „Anime”) ca să muți widgetul. Poziția se păstrează.
-  Click dreapta → „Resetează poziția” îl aduce înapoi în stânga-jos.
-- **Click dreapta oriunde**: meniul cu Reîmprospătează, Setări cont, Pornește cu Windows,
-  Notificări pornit/oprit, Notificare de test și Ieșire.
-- Widgetul stă **sub toate ferestrele**, ca un element al desktopului. Îl vezi cu `Win + D`.
-- Bara colorată din stânga fiecărui rând: **albastru** = Watching, **gri** = Plan to Watch,
-  **portocaliu** = sezon nou anunțat (nu e încă în lista ta).
-- **„+3 noi”** în dreapta unui rând înseamnă că au apărut 3 episoade pe care nu le-ai bifat
-  ca văzute pe MAL.
+- **Click an anime** to open its page on MyAnimeList.
+- **Drag the header** (the "Anime" area) to move the widget. Its position is saved.
+  Right-click → "Reset position" puts it back in the bottom-left corner.
+- **Right-click anywhere** for the menu: Refresh now, Always on top, Start with Windows,
+  Notifications on/off, Account settings, Send a test notification, Exit.
+- **Two display modes:**
+  - *default*: the widget sits **on the desktop, below all windows**. Press `Win + D` to
+    see it;
+  - **Always on top** (right-click → "Always on top"): the widget **stays visible above
+    every window**.
+- The colored bar on the left of each row: **blue** = Watching, **gray** = Plan to Watch,
+  **orange** = newly announced season (not in your list yet).
+- **"+3 new"** on the right of a row means 3 episodes have aired that you haven't marked as
+  watched on MAL yet.
 
-## Opțiuni avansate (`config.json`)
+## Advanced options (`config.json`)
 
-Click dreapta → „Opțiuni avansate (config.json)…” deschide fișierul în Notepad. Salvează, iar
-widgetul aplică singur modificările.
+Right-click → "Advanced options (config.json)…" opens the file in Notepad. Save it and the
+widget applies the changes on its own.
 
-| Cheie | Implicit | Ce face |
+| Key | Default | What it does |
 |---|---|---|
-| `refresh_minutes` | `60` | cât de des verifică listele (minim 15) |
-| `max_items` | `6` | câte rânduri arată |
-| `title_language` | `"romaji"` | `"romaji"`, `"english"` sau `"native"` |
-| `opacity` | `0.92` | transparența (0.3 – 1.0) |
-| `width` | `340` | lățimea în pixeli (la 100% scalare) |
-| `show_covers` | `true` | coperțile mici |
-| `show_sequels` | `true` | arată și sezoanele noi care nu sunt încă în lista ta |
-| `notify_every_episode` | `true` | notificare la fiecare episod nou din Watching |
-| `notify_premieres` | `true` | notificare la primul episod |
-| `notify_sequels` | `true` | notificare la anunțarea unui sezon nou |
-| `sequel_formats` | `["TV","TV_SHORT","ONA","MOVIE"]` | ce tipuri de continuări contează (poți adăuga `"OVA"`, `"SPECIAL"`) |
-| `mal_client_id` | `""` | doar dacă lista ta MAL e privată (vezi mai jos) |
+| `refresh_minutes` | `60` | how often the lists are checked (minimum 15) |
+| `max_items` | `6` | how many rows are shown |
+| `title_language` | `"romaji"` | `"romaji"`, `"english"` or `"native"` |
+| `always_on_top` | `false` | `true` = stays visible above all windows |
+| `opacity` | `0.92` | transparency (0.3 – 1.0) |
+| `width` | `340` | width in pixels (at 100% display scaling) |
+| `show_covers` | `true` | the small cover images |
+| `show_sequels` | `true` | also show new seasons that aren't in your list yet |
+| `notify_every_episode` | `true` | notify on every new episode of a Watching anime |
+| `notify_premieres` | `true` | notify on episode 1 |
+| `notify_sequels` | `true` | notify when a new season is announced |
+| `sequel_formats` | `["TV","TV_SHORT","ONA","MOVIE"]` | which kinds of sequels count (you can add `"OVA"`, `"SPECIAL"`) |
+| `mal_client_id` | `""` | only if your MAL list is private (see below) |
 
-Datele stau în `%APPDATA%\AnimeWidget`: `config.json`, `state.json` (ce ți s-a notificat deja),
-`covers\` și `widget.log` pentru depanare.
+Data lives in `%APPDATA%\AnimeWidget`: `config.json`, `state.json` (what you've already
+been notified about), `covers\`, and `widget.log` for troubleshooting.
 
-### Dacă lista ta MAL e privată
+### If your MAL list is private
 
-Varianta cea mai simplă: pe MAL → Settings → **List** → fă lista publică. Altfel, poți
-folosi API-ul oficial MAL:
-1. Intră pe <https://myanimelist.net/apiconfig> → **Create ID**.
-2. App Type: `other`, App Redirect URL: `http://localhost`, restul cum vrei.
-3. Copiază **Client ID** în Setări cont → „MAL Client ID”.
+The easiest fix: on MAL → Settings → **List** → make your list public. Otherwise, you can
+use the official MAL API:
+1. Go to <https://myanimelist.net/apiconfig> → **Create ID**.
+2. App Type: `other`, App Redirect URL: `http://localhost`, fill in the rest as you like.
+3. Paste the **Client ID** into Account settings → "MAL Client ID".
 
-## Rulare direct din cod (fără .exe)
+## Running from source (without the .exe)
 
 ```powershell
 .\.venv\Scripts\pythonw.exe anime_widget.py
 ```
 
-`pythonw` rulează fără fereastră de consolă. Fără Pillow merge tot, doar fără coperți.
+`pythonw` runs without a console window. Without Pillow everything still works, just
+without covers.
 
-## Dezinstalare
+## Uninstall
 
-Click dreapta → Ieșire, apoi dublu-click pe `uninstall.bat`. Scriptul șterge exe-ul,
-pornirea automată și scurtătura din Start. La final te întreabă dacă șterge și setările.
+Right-click → Exit, then double-click `uninstall.bat`. It removes the exe, the startup
+entry and the Start menu shortcut. At the end it asks whether to delete your settings
+too.
 
-## Probleme frecvente
+## Troubleshooting
 
-- **Nu apar notificări**: Settings → System → Notifications → verifică să fie pornite și ca
-  „Do not disturb” să fie oprit. Click dreapta pe widget → „Trimite o notificare de test”.
-- **„Utilizator MAL inexistent sau listă privată”**: verifică username-ul, exact cum apare
-  în URL-ul profilului (`myanimelist.net/profile/<username>`), și dacă lista e publică.
-- **Windows Defender / SmartScreen avertizează la exe**: e normal pentru exe-uri construite
-  local cu PyInstaller, care nu sunt semnate. Exe-ul e construit din codul din folder pe
-  propriul PC.
-- **Prima verificare durează ~20–60 s** la liste mari, pentru că AniList permite 30 de
-  cereri pe minut. După aceea totul rulează în fundal.
+- **No notifications**: Settings → System → Notifications → make sure they're on and that
+  "Do not disturb" is off. Right-click the widget → "Send a test notification".
+- **"MAL user not found or list is private"**: check the username, exactly as it appears in
+  your profile URL (`myanimelist.net/profile/<username>`), and that your list is public.
+- **Windows Defender / SmartScreen warns about the exe**: this is normal for locally built,
+  unsigned PyInstaller executables. The exe is built on your own PC from the code in this
+  folder.
+- **The first check takes ~20–60 s** for big lists, because AniList allows 30 requests per
+  minute. After that everything runs in the background.
+
+## License
+
+[MIT](LICENSE)
