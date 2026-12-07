@@ -29,7 +29,7 @@ from xml.sax.saxutils import escape
 
 APP_NAME = "Anime Widget"
 APP_ID = "Anime Widget"                # AppUserModelID = name shown in the notification header
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 
 ANILIST_GQL = "https://graphql.anilist.co"
 MAL_API = "https://api.myanimelist.net/v2"
@@ -57,6 +57,9 @@ DEFAULT_CONFIG = {
     "notify_every_episode": True,   # notify on every new episode of a Watching anime
     "notify_premieres": True,       # notify on episode 1 (Watching / Plan to Watch / new season)
     "notify_sequels": True,         # notify when a new season is announced
+    "remind_before_hours": [24],    # reminders before an episode / premiere airs, in hours; [] = off
+    "remind_episodes": True,        # reminders for every episode of a Watching anime
+    "remind_premieres": True,       # reminders for episode 1 (Watching / Plan to Watch / new seasons)
     "sequel_formats": ["TV", "TV_SHORT", "ONA", "MOVIE"],
     "theme": "dark",                # auto | dark | light | amoled | nord | dracula | sakura
     "always_on_top": False,         # True = stays visible above all windows; False = sits on the desktop
@@ -713,7 +716,100 @@ def compute_events(snapshot, state, cfg, now=None):
                 when = f"Premieres {label}" if label else "Release date: TBA"
             ev("sequel", m, f"New season announced: {name}", f"Sequel to {parent}. {when}")
     state["known_sequels"] = sorted(known)
+    _compute_reminders(snapshot, state, cfg, now, init, ev, {e["media_id"] for e in events})
     return events
+
+
+def remind_leads(cfg):
+    """The reminder lead times from the config, in hours, largest first."""
+    raw = cfg.get("remind_before_hours", [])
+    if isinstance(raw, (int, float)):
+        raw = [raw]
+    leads = set()
+    for x in raw if isinstance(raw, list) else []:
+        try:
+            x = float(x)
+        except (TypeError, ValueError):
+            continue
+        if 0 < x <= 24 * 14:
+            leads.add(x)
+    return sorted(leads, reverse=True)
+
+
+def _reminder_targets(snapshot, cfg):
+    """(media, kind, parent_title, airing_ts, episode, exact_time) for everything worth a reminder."""
+    eps_on = cfg.get("remind_episodes", True)
+    prem_on = cfg.get("remind_premieres", True)
+    seen, tracked = set(), []
+    for e in snapshot.get("entries") or []:
+        seen.add(e["media"]["id"])
+        tracked.append((e["media"], e["list"], None))
+    for s in snapshot.get("sequels") or []:
+        if s["media"]["id"] not in seen:
+            tracked.append((s["media"], "SEQUEL", s.get("parent_title")))
+    for m, kind, ptitle in tracked:
+        nxt = m.get("next")
+        if nxt:
+            ep = nxt["episode"]
+            if (ep == 1 and prem_on) or (ep > 1 and eps_on and kind in ("CURRENT", "REPEATING")):
+                yield m, kind, ptitle, nxt["airingAt"], ep, True
+        elif prem_on and m.get("status") == "NOT_YET_RELEASED":
+            ts, exact = start_ts(m.get("start"))      # only a date, no time (often movies)
+            if ts and exact:
+                yield m, kind, ptitle, ts, 1, False
+
+
+def _compute_reminders(snapshot, state, cfg, now, init, ev, already):
+    """Reminders before an episode / premiere airs. A reminder whose time passed while the PC
+    was off is still sent when the widget runs again, as long as the episode hasn't aired yet;
+    if several were missed, only the most recent one is sent."""
+    if "reminded" not in state:     # first run with reminders (e.g. after an update): only record
+        init = False
+    reminded = state.setdefault("reminded", {})
+    for k in [k for k, v in reminded.items()
+              if not isinstance(v, (int, float)) or v < now - 3 * 86400]:
+        del reminded[k]
+    leads = remind_leads(cfg)
+    if not leads:
+        return
+    lang = cfg.get("title_language", "romaji")
+    for m, kind, ptitle, ts, ep, exact in _reminder_targets(snapshot, cfg):
+        if now >= ts:
+            continue
+        if exact:
+            keys = [f"{m['id']}:{ep}:{lead:g}" for lead in leads if now >= ts - lead * 3600]
+        else:   # date only: one reminder, from the start of the day before
+            keys = [f"{m['id']}:{ep}:date"] if now >= ts - 86400 else []
+        keys = [k for k in keys if k not in reminded]
+        if not keys:
+            continue
+        for k in keys:
+            reminded[k] = ts
+        if not init or m["id"] in already:
+            continue
+        name = pick_title(m.get("title"), lang)
+        parent = pick_title(ptitle, lang) if ptitle else None
+        movie = m.get("format") == "MOVIE"
+        if exact:
+            when = f"{fmt_airing(ts, now)} (in {fmt_countdown(ts - now)})"
+            if movie and ep == 1:
+                body = f"Releases {when}"
+            elif ep == 1 and kind == "SEQUEL":
+                body = f"New season (sequel to {parent}). Episode 1 airs {when}"
+            elif ep == 1:
+                body = f"Premiere! Episode 1 airs {when}"
+            else:
+                eps = m.get("episodes")
+                body = f"Episode {ep}{f'/{eps}' if eps else ''} airs {when}"
+        else:
+            day = fmt_start(m.get("start"))
+            if movie:
+                body = f"Releases tomorrow ({day})"
+            elif kind == "SEQUEL":
+                body = f"New season (sequel to {parent}) premieres tomorrow ({day})"
+            else:
+                body = f"Premieres tomorrow ({day})"
+        ev("reminder", m, f"Reminder: {name}", body)
 
 
 def prune_state(snapshot, state):

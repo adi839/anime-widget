@@ -115,6 +115,8 @@ THEME_CHOICES = [("auto", "Auto (follow Windows)"), ("dark", "Dark"), ("light", 
                  ("amoled", "AMOLED black"), ("sakura", "Sakura"), ("neon", "Neon Tokyo"),
                  ("matcha", "Matcha"), ("sunset", "Sunset"), ("ocean", "Ocean"),
                  ("lavender", "Lavender"), ("nord", "Nord"), ("dracula", "Dracula")]
+REMIND_CHOICES = [(24, "1 day before"), (3, "3 hours before"), (1, "1 hour before"),
+                  (0.25, "15 minutes before")]
 
 
 def _hex(c):
@@ -333,6 +335,15 @@ def file_mtime(path):
         return None
 
 
+def system_uptime():
+    """Seconds since Windows started."""
+    try:
+        kernel32.GetTickCount64.restype = ctypes.c_ulonglong
+        return kernel32.GetTickCount64() / 1000.0
+    except (AttributeError, OSError):
+        return 1e9
+
+
 # --------------------------------------------------------------------------- #
 # the widget
 # --------------------------------------------------------------------------- #
@@ -350,6 +361,9 @@ class AnimeWidget:
         self.last_error = None
         self.next_fetch = time.time() + 1
         self.last_tick = time.time()
+        # After a start or a wake from sleep, wait (up to 90 s) for fresh data before
+        # working out what was missed, so it all arrives in one go with correct numbers.
+        self.events_hold_until = time.time() + 90
         self.row_key = None
         self.rows = []
         self.photos = {}
@@ -820,6 +834,21 @@ class AnimeWidget:
                           command=lambda: self.set_autostart(self._var_auto.get()))
         self._var_notif = tk.BooleanVar(master=self.root, value=bool(self.cfg.get("notifications", True)))
         m.add_checkbutton(label="Notifications", variable=self._var_notif, command=self.toggle_notifications)
+        rem = tk.Menu(m, tearoff=0)
+        leads = core.remind_leads(self.cfg)
+        self._var_leads = {}
+        for hours, label in REMIND_CHOICES:
+            var = tk.BooleanVar(master=self.root, value=any(abs(h - hours) < 1e-6 for h in leads))
+            self._var_leads[hours] = var
+            rem.add_checkbutton(label=label, variable=var, command=self.set_reminder_leads)
+        rem.add_separator()
+        self._var_rem_eps = tk.BooleanVar(master=self.root, value=bool(self.cfg.get("remind_episodes", True)))
+        rem.add_checkbutton(label="Every episode of anime I'm watching", variable=self._var_rem_eps,
+                            command=lambda: self.set_cfg_flag("remind_episodes", self._var_rem_eps.get()))
+        self._var_rem_prem = tk.BooleanVar(master=self.root, value=bool(self.cfg.get("remind_premieres", True)))
+        rem.add_checkbutton(label="Premieres and new seasons", variable=self._var_rem_prem,
+                            command=lambda: self.set_cfg_flag("remind_premieres", self._var_rem_prem.get()))
+        m.add_cascade(label="Reminders", menu=rem)
         m.add_separator()
         m.add_command(label="Account settings…", command=self.open_settings)
         m.add_command(label="Advanced options (config.json)…", command=self.open_config_file)
@@ -862,6 +891,30 @@ class AnimeWidget:
     def toggle_notifications(self):
         self.cfg["notifications"] = bool(self._var_notif.get())
         self._save_cfg()
+
+    def set_reminder_leads(self):
+        chosen = {h for h, var in self._var_leads.items() if var.get()}
+        # keep custom values typed into config.json that the menu doesn't offer
+        custom = [h for h in core.remind_leads(self.cfg)
+                  if not any(abs(h - c) < 1e-6 for c, _ in REMIND_CHOICES)]
+        self.cfg["remind_before_hours"] = sorted(set(custom) | chosen, reverse=True)
+        self._mark_due_reminders()
+        self._save_cfg()
+
+    def set_cfg_flag(self, key, value):
+        self.cfg[key] = bool(value)
+        if value:
+            self._mark_due_reminders()
+        self._save_cfg()
+
+    def _mark_due_reminders(self):
+        """A newly enabled reminder whose time has already passed (e.g. turning on "1 day
+        before" 5 hours before an episode) shouldn't fire a burst of notifications."""
+        if self.snapshot:
+            st = dict(self.state, reminded=dict(self.state.get("reminded") or {}),
+                      aired=dict(self.state.get("aired") or {}), initialized=False)
+            core.compute_events(self.snapshot, st, self.cfg)
+            self.state["reminded"] = st["reminded"]
 
     def test_notification(self):
         items = core.display_items(self.snapshot, self.cfg) if self.snapshot else []
@@ -957,6 +1010,7 @@ class AnimeWidget:
         if prof != core.profile_key(self.cfg):
             return
         self.fetching = False
+        self.events_hold_until = 0
         now = time.time()
         first = not self.state.get("initialized")
         events = core.compute_events(snap, self.state, self.cfg, now)
@@ -995,6 +1049,7 @@ class AnimeWidget:
         if prof != core.profile_key(self.cfg):
             return
         self.fetching = False
+        self.events_hold_until = 0          # offline: go on with the saved data
         self.last_error = err
         log.warning("update failed: %s", err)
         self.next_fetch = time.time() + (180 if err.offline else 1800 if err.fatal else 600)
@@ -1002,6 +1057,10 @@ class AnimeWidget:
 
     def _notify(self, events, force=False):
         if not events or not (force or self.cfg.get("notifications", True)):
+            return
+        wait = 60 - system_uptime()         # right after Windows starts: let the desktop settle
+        if wait > 0 and not force:
+            self.root.after(int(wait * 1000), lambda: self._notify(events))
             return
         url = ((self.snapshot or {}).get("user") or {}).get("url")
         button = "Open on AniList" if self.cfg.get("platform") == "anilist" else "Open on MAL"
@@ -1039,15 +1098,18 @@ class AnimeWidget:
         try:
             if now - self.last_tick > 120:            # the PC woke up from sleep
                 self.next_fetch = min(self.next_fetch, now + 20)
+                self.events_hold_until = now + 90
             self.last_tick = now
             self._check_config_file()
             if self.cfg.get("theme") == "auto" and resolve_theme("auto") != self._theme:
                 self._theme = apply_palette("auto")       # Windows switched light/dark
                 self._rebuild_ui()
-            if self.snapshot and self.state.get("initialized"):
+            if self.snapshot and self.state.get("initialized") and now >= self.events_hold_until:
+                before = set(self.state.get("reminded") or {})
                 events = core.compute_events(self.snapshot, self.state, self.cfg, now)
-                if events:
+                if events or set(self.state.get("reminded") or {}) != before:
                     core.save_state(self.state)
+                if events:
                     self._notify(events)
             if now >= self.next_fetch and not self.fetching:
                 self.start_fetch()

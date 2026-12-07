@@ -11,7 +11,12 @@ episodes, each with a countdown. It also sends **native Windows notifications** 
 - **a premiere**: episode 1 of an anime in Watching / Plan to Watch;
 - **a newly announced season** (sequel) of any anime in your list (Watching, Plan to
   Watch, Completed, On-Hold), following chains like S1 → S2 → S3;
-- **the premiere of that new season**.
+- **the premiere of that new season**;
+- **reminders before** an episode or premiere airs (1 day before by default; 3 hours,
+  1 hour or 15 minutes are also available).
+
+If your PC was off when something happened, you get the notification as soon as you turn
+it on.
 
 You don't need a developer account, an API key or a password. Your MAL username is
 enough, as long as your list is public (the MAL default).
@@ -84,7 +89,8 @@ should be listed as Enabled. You can also disable it from there.
 - **Drag the header** (the "Anime" area) to move the widget. Its position is saved.
   Right-click → "Reset position" puts it back in the bottom-left corner.
 - **Right-click anywhere** for the menu: Refresh now, Theme, Always on top, Start with
-  Windows, Notifications on/off, Account settings, Send a test notification, Exit.
+  Windows, Notifications on/off, Reminders, Account settings, Send a test notification,
+  Exit.
 - **Two display modes:**
   - *default*: the widget sits **on the desktop, below all windows**. Press `Win + D` to
     see it;
@@ -95,6 +101,33 @@ should be listed as Enabled. You can also disable it from there.
   bottom of the widget shows each color (in the default Dark theme: blue, gray, orange).
 - **"+3 new"** on the right of a row means 3 episodes have aired that you haven't marked as
   watched on MAL yet.
+
+## Reminders
+
+Right-click → **Reminders** to choose when you get a heads-up before something airs. You
+can check several at once:
+
+- **1 day before** (on by default), **3 hours before**, **1 hour before**, **15 minutes
+  before**;
+- **Every episode of anime I'm watching**: e.g. *"Reminder: Ao no Hako Season 2 – Episode
+  11/12 airs tomorrow 09:30 (in 23h 59m)"*;
+- **Premieres and new seasons**: episode 1 of anime in Watching / Plan to Watch and of
+  new seasons that aren't in your list yet. Movies that only have a release date get a
+  *"Releases tomorrow"* reminder the day before.
+
+**When the PC was off.** The widget remembers what it has already told you, so nothing is
+lost while the PC is off or asleep:
+
+- an episode or premiere that aired in the meantime → you get the "is out" notification
+  as soon as the PC is on again (several missed episodes are grouped:
+  *"Episodes 5–6/12 are out"*);
+- a reminder whose time passed, for something that **hasn't aired yet** → you still get
+  it (only the most recent one, not one per option);
+- a reminder for something that **already aired** → skipped, you get the "is out"
+  notification instead.
+
+Right after Windows starts, the widget waits a minute and fetches fresh data before sending
+these, so the episode numbers and times are up to date.
 
 ## Themes
 
@@ -139,6 +172,9 @@ widget applies the changes on its own.
 | `notify_every_episode` | `true` | notify on every new episode of a Watching anime |
 | `notify_premieres` | `true` | notify on episode 1 |
 | `notify_sequels` | `true` | notify when a new season is announced |
+| `remind_before_hours` | `[24]` | reminder times in hours before airing, e.g. `[24, 1]`; any value works (`0.5` = 30 min); `[]` = no reminders |
+| `remind_episodes` | `true` | reminders for every episode of a Watching anime |
+| `remind_premieres` | `true` | reminders for episode 1 and new seasons |
 | `sequel_formats` | `["TV","TV_SHORT","ONA","MOVIE"]` | which kinds of sequels count (you can add `"OVA"`, `"SPECIAL"`) |
 | `mal_client_id` | `""` | only if your MAL list is private (see below) |
 
