@@ -36,27 +36,192 @@ except Exception:  # noqa: BLE001 - Pillow is optional (without it there are no 
 log = logging.getLogger("anime_widget")
 
 # --------------------------------------------------------------------------- #
-# colors
+# colors / themes
 # --------------------------------------------------------------------------- #
-BG = "#15151b"
-BG_HOVER = "#22222b"
-BG_DLG = "#1c1c23"
-BG_FIELD = "#2a2a34"
-BORDER = "#2c2c36"
-LINE = "#26262f"
-FG = "#ececf1"
-FG_DIM = "#9a9aa8"
-FG_FAINT = "#6c6c7a"
-C_WATCH = "#3db4f2"
-C_PLAN = "#8d8d9e"
-C_SEQ = "#ffa94d"
-C_NEW = "#51cf66"
-C_SOON = "#ffd43b"
-C_TODAY = "#8fd3ff"
-C_ERR = "#ff6b6b"
+# Every theme defines the same keys. apply_palette() copies the chosen theme into the
+# module-level color names below, then the widget rebuilds itself with the new colors.
+BG = BG_HOVER = BG_DLG = BG_FIELD = BORDER = LINE = FG = FG_DIM = FG_FAINT = ""
+C_WATCH = C_PLAN = C_SEQ = C_NEW = C_SOON = C_TODAY = C_ERR = BTN_FG = BTN_ACTIVE = ""
+IS_DARK = True
+GRAD = None          # (color, color) gradient line under the header, or None for a plain line
+EMBLEM = "dot"       # header symbol: dot | flower | star | leaf | sun | wave | sparkle | snow | moon
 
-KIND_COLOR = {"CURRENT": C_WATCH, "REPEATING": C_WATCH, "PLANNING": C_PLAN, "SEQUEL": C_SEQ}
-URGENCY_COLOR = {"aired": C_NEW, "soon": C_SOON, "today": C_TODAY, "later": FG, "tba": FG_FAINT}
+_DARK_ACCENTS = dict(C_WATCH="#3db4f2", C_PLAN="#8d8d9e", C_SEQ="#ffa94d", C_NEW="#51cf66",
+                     C_SOON="#ffd43b", C_TODAY="#8fd3ff", C_ERR="#ff6b6b",
+                     BTN_FG="#0b1620", BTN_ACTIVE="#68c6f5")
+THEMES = {
+    "dark": dict(_DARK_ACCENTS, IS_DARK=True, GRAD=None, EMBLEM="dot",
+                 BG="#15151b", BG_HOVER="#22222b", BG_DLG="#1c1c23", BG_FIELD="#2a2a34",
+                 BORDER="#2c2c36", LINE="#26262f", FG="#ececf1", FG_DIM="#9a9aa8", FG_FAINT="#6c6c7a"),
+    "light": dict(IS_DARK=False, GRAD=None, EMBLEM="dot",
+                  BG="#f7f7fa", BG_HOVER="#eaeaf1", BG_DLG="#ffffff", BG_FIELD="#eeeef3",
+                  BORDER="#d6d6e0", LINE="#e2e2ea", FG="#1b1b22", FG_DIM="#5b5b6a", FG_FAINT="#8a8a98",
+                  C_WATCH="#0b8bd3", C_PLAN="#8a8a9c", C_SEQ="#e8590c", C_NEW="#2b9a46",
+                  C_SOON="#d97706", C_TODAY="#1864ab", C_ERR="#e03131",
+                  BTN_FG="#ffffff", BTN_ACTIVE="#3aa3e3"),
+    "amoled": dict(_DARK_ACCENTS, IS_DARK=True, GRAD=None, EMBLEM="dot",
+                   BG="#000000", BG_HOVER="#141417", BG_DLG="#0b0b0d", BG_FIELD="#1c1c21",
+                   BORDER="#26262c", LINE="#1a1a1f", FG="#f4f4f7", FG_DIM="#9c9caa", FG_FAINT="#5f5f6b"),
+    "sakura": dict(IS_DARK=True, GRAD=("#ff8fc8", "#ffd6ea"), EMBLEM="flower",
+                   BG="#221a21", BG_HOVER="#30232e", BG_DLG="#261d25", BG_FIELD="#35283a",
+                   BORDER="#3d2d3a", LINE="#33252f", FG="#f8ecf3", FG_DIM="#c9aabd", FG_FAINT="#8c7082",
+                   C_WATCH="#ff8fc8", C_PLAN="#ab95a6", C_SEQ="#ffb38a", C_NEW="#7fe0a7",
+                   C_SOON="#ffe08a", C_TODAY="#ffc2e2", C_ERR="#ff6b81",
+                   BTN_FG="#2a1020", BTN_ACTIVE="#ffb3dc"),
+    "neon": dict(IS_DARK=True, GRAD=("#ff2fd0", "#00e5ff"), EMBLEM="star",
+                 BG="#0e0b1a", BG_HOVER="#1b1530", BG_DLG="#130f22", BG_FIELD="#221a3a",
+                 BORDER="#2e2450", LINE="#241c3e", FG="#f3eefe", FG_DIM="#a99cc9", FG_FAINT="#6d6290",
+                 C_WATCH="#00e5ff", C_PLAN="#9d8fc4", C_SEQ="#ff2fd0", C_NEW="#39ff88",
+                 C_SOON="#ffe14d", C_TODAY="#7af3ff", C_ERR="#ff4d6d",
+                 BTN_FG="#0e0b1a", BTN_ACTIVE="#6ff0ff"),
+    "matcha": dict(IS_DARK=True, GRAD=("#9bd17c", "#f0e6a8"), EMBLEM="leaf",
+                   BG="#161d18", BG_HOVER="#212b23", BG_DLG="#19211b", BG_FIELD="#263229",
+                   BORDER="#2c3a2f", LINE="#243027", FG="#eef5ec", FG_DIM="#a8bba8", FG_FAINT="#6d806f",
+                   C_WATCH="#9bd17c", C_PLAN="#93a596", C_SEQ="#f0b86e", C_NEW="#6ee7a8",
+                   C_SOON="#f5e17a", C_TODAY="#c3e8a8", C_ERR="#ef6f6c",
+                   BTN_FG="#142012", BTN_ACTIVE="#b8e39f"),
+    "sunset": dict(IS_DARK=True, GRAD=("#ff9e64", "#ff6b9a"), EMBLEM="sun",
+                   BG="#1e1520", BG_HOVER="#2b1e2d", BG_DLG="#221824", BG_FIELD="#322434",
+                   BORDER="#3a2a3c", LINE="#2f2231", FG="#fbeee8", FG_DIM="#cfaab0", FG_FAINT="#8e6d78",
+                   C_WATCH="#ff9e64", C_PLAN="#ad949f", C_SEQ="#ff6b9a", C_NEW="#8ee59b",
+                   C_SOON="#ffd36e", C_TODAY="#ffc29e", C_ERR="#ff5c6c",
+                   BTN_FG="#2a1310", BTN_ACTIVE="#ffbb8f"),
+    "ocean": dict(IS_DARK=True, GRAD=("#4fc3f7", "#5ee6b5"), EMBLEM="wave",
+                  BG="#0e1a24", BG_HOVER="#172735", BG_DLG="#11202c", BG_FIELD="#1b2f3f",
+                  BORDER="#223a4d", LINE="#1a2d3c", FG="#e8f4fb", FG_DIM="#9db7c8", FG_FAINT="#5f7a8c",
+                  C_WATCH="#4fc3f7", C_PLAN="#8aa1b1", C_SEQ="#ffb46b", C_NEW="#5ee6b5",
+                  C_SOON="#ffe27a", C_TODAY="#9be0ff", C_ERR="#ff6b7a",
+                  BTN_FG="#0a1822", BTN_ACTIVE="#85d6fb"),
+    "lavender": dict(IS_DARK=False, GRAD=("#7c5cff", "#e0569b"), EMBLEM="sparkle",
+                     BG="#f6f2fc", BG_HOVER="#ece4f8", BG_DLG="#ffffff", BG_FIELD="#efe8f9",
+                     BORDER="#dcd0ef", LINE="#e6dcf4", FG="#2a2140", FG_DIM="#6b5f86", FG_FAINT="#9a8fb3",
+                     C_WATCH="#7c5cff", C_PLAN="#9a8fb3", C_SEQ="#e0569b", C_NEW="#2f9e6e",
+                     C_SOON="#d98a06", C_TODAY="#5b3fd6", C_ERR="#d6336c",
+                     BTN_FG="#ffffff", BTN_ACTIVE="#9a82ff"),
+    "nord": dict(IS_DARK=True, GRAD=("#88c0d0", "#b48ead"), EMBLEM="snow",
+                 BG="#2e3440", BG_HOVER="#3b4252", BG_DLG="#2e3440", BG_FIELD="#3b4252",
+                 BORDER="#434c5e", LINE="#3b4252", FG="#eceff4", FG_DIM="#b4bccb", FG_FAINT="#7b8597",
+                 C_WATCH="#88c0d0", C_PLAN="#8f99ad", C_SEQ="#d08770", C_NEW="#a3be8c",
+                 C_SOON="#ebcb8b", C_TODAY="#8fbcbb", C_ERR="#bf616a",
+                 BTN_FG="#2e3440", BTN_ACTIVE="#a3d0dc"),
+    "dracula": dict(IS_DARK=True, GRAD=("#bd93f9", "#ff79c6"), EMBLEM="moon",
+                    BG="#282a36", BG_HOVER="#343746", BG_DLG="#282a36", BG_FIELD="#343746",
+                    BORDER="#44475a", LINE="#343746", FG="#f8f8f2", FG_DIM="#b8bacb", FG_FAINT="#6272a4",
+                    C_WATCH="#8be9fd", C_PLAN="#a4a8bd", C_SEQ="#ffb86c", C_NEW="#50fa7b",
+                    C_SOON="#f1fa8c", C_TODAY="#bd93f9", C_ERR="#ff5555",
+                    BTN_FG="#282a36", BTN_ACTIVE="#b0f1ff"),
+}
+THEME_CHOICES = [("auto", "Auto (follow Windows)"), ("dark", "Dark"), ("light", "Light"),
+                 ("amoled", "AMOLED black"), ("sakura", "Sakura"), ("neon", "Neon Tokyo"),
+                 ("matcha", "Matcha"), ("sunset", "Sunset"), ("ocean", "Ocean"),
+                 ("lavender", "Lavender"), ("nord", "Nord"), ("dracula", "Dracula")]
+
+
+def _hex(c):
+    c = c.lstrip("#")
+    return tuple(int(c[i:i + 2], 16) for i in (0, 2, 4)) + (255,)
+
+
+def draw_emblem(kind, size, color, color2=None):
+    """Small header symbol for a theme, drawn with Pillow (4x supersampled)."""
+    import math
+    s = size * 4
+    im = Image.new("RGBA", (s, s), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    col, col2 = _hex(color), _hex(color2 or color)
+    c = s / 2
+
+    def poly_star(points, r_out, r_in, rot=-90):
+        pts = []
+        for i in range(points * 2):
+            r = r_out if i % 2 == 0 else r_in
+            a = math.radians(rot + i * 180 / points)
+            pts.append((c + r * math.cos(a), c + r * math.sin(a)))
+        return pts
+
+    if kind == "flower":                       # sakura: 5 petals + center
+        for i in range(5):
+            a = math.radians(-90 + i * 72)
+            px_, py_ = c + s * 0.24 * math.cos(a), c + s * 0.24 * math.sin(a)
+            r = s * 0.2
+            d.ellipse((px_ - r, py_ - r, px_ + r, py_ + r), fill=col)
+        r = s * 0.11
+        d.ellipse((c - r, c - r, c + r, c + r), fill=col2)
+    elif kind == "star":
+        d.polygon(poly_star(5, s * 0.48, s * 0.2), fill=col)
+    elif kind == "sparkle":
+        d.polygon(poly_star(4, s * 0.48, s * 0.13, rot=-90), fill=col)
+    elif kind == "sun":
+        r = s * 0.22
+        d.ellipse((c - r, c - r, c + r, c + r), fill=col)
+        for i in range(8):
+            a = math.radians(i * 45)
+            d.line((c + s * 0.32 * math.cos(a), c + s * 0.32 * math.sin(a),
+                    c + s * 0.47 * math.cos(a), c + s * 0.47 * math.sin(a)), fill=col, width=int(s * 0.08))
+    elif kind == "moon":
+        d.ellipse((s * 0.06, s * 0.06, s * 0.94, s * 0.94), fill=col)
+        d.ellipse((s * 0.32, s * -0.04, s * 1.12, s * 0.76), fill=(0, 0, 0, 0))
+    elif kind == "snow":
+        for i in range(3):
+            a = math.radians(90 + i * 60)
+            dx, dy = s * 0.45 * math.cos(a), s * 0.45 * math.sin(a)
+            d.line((c - dx, c - dy, c + dx, c + dy), fill=col, width=int(s * 0.09))
+        r = s * 0.1
+        d.ellipse((c - r, c - r, c + r, c + r), fill=col)
+    elif kind == "leaf":
+        leaf = Image.new("RGBA", (s, s), (0, 0, 0, 0))
+        ImageDraw.Draw(leaf).ellipse((s * 0.28, s * 0.02, s * 0.72, s * 0.98), fill=col)
+        im = leaf.rotate(-40, resample=Image.BICUBIC)
+        ImageDraw.Draw(im).line((s * 0.2, s * 0.85, s * 0.72, s * 0.3), fill=col2, width=int(s * 0.06))
+    elif kind == "wave":                       # water drop
+        r = s * 0.3
+        d.ellipse((c - r, s * 0.38, c + r, s * 0.38 + 2 * r), fill=col)
+        d.polygon([(c, s * 0.02), (c - r * 0.92, s * 0.56), (c + r * 0.92, s * 0.56)], fill=col)
+    else:                                      # dot
+        r = s * 0.32
+        d.ellipse((c - r, c - r, c + r, c + r), fill=col)
+    return im.resize((size, size), Image.LANCZOS)
+
+
+def gradient_line(width, height, c1, c2):
+    a, b = _hex(c1), _hex(c2)
+    im = Image.new("RGBA", (width, height))
+    px_ = im.load()
+    for x in range(width):
+        t = x / max(width - 1, 1)
+        col = tuple(int(a[i] + (b[i] - a[i]) * t) for i in range(4))
+        for y in range(height):
+            px_[x, y] = col
+    return im
+KIND_COLOR, URGENCY_COLOR = {}, {}
+
+
+def windows_uses_light_theme():
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
+                            r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize") as k:
+            return winreg.QueryValueEx(k, "AppsUseLightTheme")[0] == 1
+    except OSError:
+        return False
+
+
+def resolve_theme(name):
+    if name == "auto":
+        return "light" if windows_uses_light_theme() else "dark"
+    return name if name in THEMES else "dark"
+
+
+def apply_palette(name):
+    """Copy a theme's colors into the module-level color names. Returns the resolved theme."""
+    resolved = resolve_theme(name)
+    globals().update(THEMES[resolved])
+    KIND_COLOR.update({"CURRENT": C_WATCH, "REPEATING": C_WATCH, "PLANNING": C_PLAN, "SEQUEL": C_SEQ})
+    URGENCY_COLOR.update({"aired": C_NEW, "soon": C_SOON, "today": C_TODAY, "later": FG, "tba": FG_FAINT})
+    return resolved
+
+
+apply_palette("dark")
 
 ICON_REFRESH, ICON_MORE = "", ""     # Segoe Fluent Icons / MDL2 Assets
 
@@ -193,6 +358,7 @@ class AnimeWidget:
         self.settings = None
         self.hwnd = None
         self._geo = None
+        self._theme = apply_palette(self.cfg.get("theme", "dark"))
 
         self.root = tk.Tk()
         self.root.withdraw()
@@ -304,9 +470,17 @@ class AnimeWidget:
 
         hdr = tk.Frame(self.frame, bg=BG)
         hdr.pack(fill="x", padx=px(12), pady=(px(10), px(6)))
-        d = px(8)
-        dot = tk.Canvas(hdr, width=d, height=d, bg=BG, highlightthickness=0)
-        dot.create_oval(0, 0, d - 1, d - 1, fill=C_WATCH, outline="")
+        self._deco = []                 # keeps the theme images alive
+        if HAVE_PIL and EMBLEM != "dot":
+            img = ImageTk.PhotoImage(draw_emblem(EMBLEM, px(15), C_WATCH,
+                                                 C_SOON if EMBLEM == "flower" else BG),
+                                     master=self.root)
+            self._deco.append(img)
+            dot = tk.Label(hdr, image=img, bg=BG, bd=0)
+        else:
+            d = px(8)
+            dot = tk.Canvas(hdr, width=d, height=d, bg=BG, highlightthickness=0)
+            dot.create_oval(0, 0, d - 1, d - 1, fill=C_WATCH, outline="")
         dot.pack(side="left", padx=(0, px(7)))
         self.lbl_head = tk.Label(hdr, text="Anime", font=self.f_head, fg=FG, bg=BG)
         self.lbl_head.pack(side="left")
@@ -329,7 +503,13 @@ class AnimeWidget:
             w.bind("<ButtonRelease-1>", self._drag_end)
             w.configure(cursor="fleur")
 
-        tk.Frame(self.frame, bg=LINE, height=1).pack(fill="x", padx=px(12))
+        if HAVE_PIL and GRAD:
+            img = ImageTk.PhotoImage(gradient_line(self._width() - 2 - 2 * px(12), px(2), *GRAD),
+                                     master=self.root)
+            self._deco.append(img)
+            tk.Label(self.frame, image=img, bg=BG, bd=0).pack(padx=px(12), anchor="w")
+        else:
+            tk.Frame(self.frame, bg=LINE, height=1).pack(fill="x", padx=px(12))
         self.rows_frame = tk.Frame(self.frame, bg=BG)
         self.rows_frame.pack(fill="x", pady=px(4))
         tk.Frame(self.frame, bg=LINE, height=1).pack(fill="x", padx=px(12))
@@ -348,6 +528,21 @@ class AnimeWidget:
             c.pack(side="left", padx=(px(7), px(3)))
             tk.Label(self.legend, text=text, font=self.f_tiny, fg=FG_FAINT, bg=BG).pack(side="left")
         self._bind_context(self.frame)
+
+    def _rebuild_ui(self):
+        """Recreate every widget (used after a theme change)."""
+        self.frame.destroy()
+        self.root.configure(bg=BG)
+        self._build()
+        self.row_key = None
+        self._geo = None
+        self.render(force=True)
+
+    def set_theme(self, name):
+        self.cfg["theme"] = name
+        self._save_cfg()
+        self._theme = apply_palette(name)
+        self._rebuild_ui()
 
     def _bind_context(self, widget):
         widget.bind("<Button-3>", self.show_menu)
@@ -398,8 +593,8 @@ class AnimeWidget:
             log.warning("cover %s could not be opened", path)
             return None
 
-    def _message_row(self, text, color=FG_DIM, command=None):
-        lbl = tk.Label(self.rows_frame, text=text, font=self.f_sub, fg=color, bg=BG,
+    def _message_row(self, text, color=None, command=None):
+        lbl = tk.Label(self.rows_frame, text=text, font=self.f_sub, fg=color or FG_DIM, bg=BG,
                        anchor="w", justify="left", wraplength=self._width() - self.px(32))
         lbl.pack(fill="x", padx=self.px(14), pady=self.px(10))
         if command:
@@ -611,6 +806,12 @@ class AnimeWidget:
         m.add_command(label="Open my list", command=lambda: url and webbrowser.open(url),
                       state="normal" if url else "disabled")
         m.add_separator()
+        themes = tk.Menu(m, tearoff=0)
+        self._var_theme = tk.StringVar(master=self.root, value=self.cfg.get("theme", "dark"))
+        for key, label in THEME_CHOICES:
+            themes.add_radiobutton(label=label, value=key, variable=self._var_theme,
+                                   command=lambda: self.set_theme(self._var_theme.get()))
+        m.add_cascade(label="Theme", menu=themes)
         self._var_top = tk.BooleanVar(master=self.root, value=self._on_top())
         m.add_checkbutton(label="Always on top", variable=self._var_top,
                           command=lambda: self.set_always_on_top(self._var_top.get()))
@@ -827,6 +1028,9 @@ class AnimeWidget:
         self._apply_opacity()
         self._apply_topmost()
         self.photos.clear()
+        if old.get("theme") != self.cfg.get("theme") or old.get("width") != self.cfg.get("width"):
+            self._theme = apply_palette(self.cfg.get("theme", "dark"))
+            self._rebuild_ui()
         self._geo = None
         self.render(force=True)
 
@@ -837,6 +1041,9 @@ class AnimeWidget:
                 self.next_fetch = min(self.next_fetch, now + 20)
             self.last_tick = now
             self._check_config_file()
+            if self.cfg.get("theme") == "auto" and resolve_theme("auto") != self._theme:
+                self._theme = apply_palette("auto")       # Windows switched light/dark
+                self._rebuild_ui()
             if self.snapshot and self.state.get("initialized"):
                 events = core.compute_events(self.snapshot, self.state, self.cfg, now)
                 if events:
@@ -938,8 +1145,8 @@ class SettingsDialog:
                                   relief="flat", bd=0, padx=px(14), pady=px(5), cursor="hand2")
         self.b_cancel.pack(side="right")
         self.b_save = tk.Button(btns, text="Save", command=self.save, font=app.f_small,
-                                bg=C_WATCH, fg="#0b1620", activebackground="#68c6f5",
-                                activeforeground="#0b1620", relief="flat", bd=0,
+                                bg=C_WATCH, fg=BTN_FG, activebackground=BTN_ACTIVE,
+                                activeforeground=BTN_FG, relief="flat", bd=0,
                                 padx=px(16), pady=px(5), cursor="hand2")
         self.b_save.pack(side="right", padx=(0, px(8)))
 
@@ -948,9 +1155,9 @@ class SettingsDialog:
         top.protocol("WM_DELETE_WINDOW", self.close)
         self._toggle()
         top.update_idletasks()
-        try:   # dark title bar (Windows 11)
+        try:   # title bar matching the theme (Windows 11)
             hwnd = user32.GetParent(top.winfo_id()) or top.winfo_id()
-            dark = ctypes.c_int(1)
+            dark = ctypes.c_int(1 if IS_DARK else 0)
             ctypes.windll.dwmapi.DwmSetWindowAttribute(wt.HWND(hwnd), 20, ctypes.byref(dark), 4)
         except Exception:  # noqa: BLE001
             pass

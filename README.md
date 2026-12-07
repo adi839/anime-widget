@@ -30,6 +30,19 @@ next check.
 
 ## Installation (one time)
 
+### Option A: download the ready-made app (no Python needed)
+
+1. Go to [**Releases**](https://github.com/adi839/anime-widget/releases/latest) and download
+   `AnimeWidget-vX.Y.Z-win64.zip`.
+2. Unzip it into a folder that will stay put, for example
+   `%LOCALAPPDATA%\Programs\AnimeWidget` (not your Downloads folder, so the startup entry
+   keeps working).
+3. Double-click **`AnimeWidget.exe`**. If SmartScreen says "Windows protected your PC",
+   click **More info → Run anyway** (the exe isn't code-signed).
+4. Continue with step 3 below ("Connect your anime list").
+
+### Option B: build it yourself from source
+
 1. Download the project: the green **Code → Download ZIP** button on GitHub, then unzip it
    wherever you like, for example in Documents. `git clone` works too.
 2. Double-click **`install.bat`**. The script:
@@ -70,17 +83,42 @@ should be listed as Enabled. You can also disable it from there.
 - **Click an anime** to open its page on MyAnimeList.
 - **Drag the header** (the "Anime" area) to move the widget. Its position is saved.
   Right-click → "Reset position" puts it back in the bottom-left corner.
-- **Right-click anywhere** for the menu: Refresh now, Always on top, Start with Windows,
-  Notifications on/off, Account settings, Send a test notification, Exit.
+- **Right-click anywhere** for the menu: Refresh now, Theme, Always on top, Start with
+  Windows, Notifications on/off, Account settings, Send a test notification, Exit.
 - **Two display modes:**
   - *default*: the widget sits **on the desktop, below all windows**. Press `Win + D` to
     see it;
   - **Always on top** (right-click → "Always on top"): the widget **stays visible above
     every window**.
-- The colored bar on the left of each row: **blue** = Watching, **gray** = Plan to Watch,
-  **orange** = newly announced season (not in your list yet).
+- The colored bar on the left of each row shows where the anime comes from: Watching,
+  Plan to Watch, or a newly announced season that isn't in your list yet. The legend at the
+  bottom of the widget shows each color (in the default Dark theme: blue, gray, orange).
 - **"+3 new"** on the right of a row means 3 episodes have aired that you haven't marked as
   watched on MAL yet.
+
+## Themes
+
+![All themes](docs/themes.png)
+
+Right-click the widget → **Theme** and pick one. The change applies instantly and is saved.
+
+| Theme | Style |
+|---|---|
+| **Auto** | follows Windows: Dark when Windows is in dark mode, Light otherwise |
+| **Dark** | the default: neutral dark gray, blue accents |
+| **Light** | light gray, for light wallpapers |
+| **AMOLED black** | pure black, minimal |
+| **Sakura** 🌸 | cherry-blossom pinks, flower emblem |
+| **Neon Tokyo** | magenta → cyan neon on deep purple, star emblem |
+| **Matcha** | soft greens, leaf emblem |
+| **Sunset** | warm orange and coral, sun emblem |
+| **Ocean** | deep blue and teal, wave emblem |
+| **Lavender** | light pastel purple, sparkle emblem |
+| **Nord** | cool arctic blue-gray, snowflake emblem |
+| **Dracula** | the classic purple/pink dark palette, moon emblem |
+
+The colorful themes add a small emblem next to the title and a gradient line under the
+header.
 
 ## Advanced options (`config.json`)
 
@@ -92,6 +130,7 @@ widget applies the changes on its own.
 | `refresh_minutes` | `60` | how often the lists are checked (minimum 15) |
 | `max_items` | `6` | how many rows are shown |
 | `title_language` | `"romaji"` | `"romaji"`, `"english"` or `"native"` |
+| `theme` | `"dark"` | `auto`, `dark`, `light`, `amoled`, `sakura`, `neon`, `matcha`, `sunset`, `ocean`, `lavender`, `nord`, `dracula` |
 | `always_on_top` | `false` | `true` = stays visible above all windows |
 | `opacity` | `0.92` | transparency (0.3 – 1.0) |
 | `width` | `340` | width in pixels (at 100% display scaling) |
@@ -135,9 +174,10 @@ too.
   "Do not disturb" is off. Right-click the widget → "Send a test notification".
 - **"MAL user not found or list is private"**: check the username, exactly as it appears in
   your profile URL (`myanimelist.net/profile/<username>`), and that your list is public.
-- **Windows Defender / SmartScreen warns about the exe**: this is normal for locally built,
-  unsigned PyInstaller executables. The exe is built on your own PC from the code in this
-  folder.
+- **Windows Defender / SmartScreen warns about the exe**: this is normal for unsigned
+  PyInstaller executables. Click **More info → Run anyway**. If you'd rather not trust a
+  downloaded exe, use Option B: `install.bat` builds it on your own PC from the code in
+  this repository.
 - **The first check takes ~20–60 s** for big lists, because AniList allows 30 requests per
   minute. After that everything runs in the background.
 

@@ -29,7 +29,7 @@ from xml.sax.saxutils import escape
 
 APP_NAME = "Anime Widget"
 APP_ID = "Anime Widget"                # AppUserModelID = name shown in the notification header
-VERSION = "1.0"
+VERSION = "1.0.0"
 
 ANILIST_GQL = "https://graphql.anilist.co"
 MAL_API = "https://api.myanimelist.net/v2"
@@ -58,6 +58,7 @@ DEFAULT_CONFIG = {
     "notify_premieres": True,       # notify on episode 1 (Watching / Plan to Watch / new season)
     "notify_sequels": True,         # notify when a new season is announced
     "sequel_formats": ["TV", "TV_SHORT", "ONA", "MOVIE"],
+    "theme": "dark",                # auto | dark | light | amoled | nord | dracula | sakura
     "always_on_top": False,         # True = stays visible above all windows; False = sits on the desktop
     "opacity": 0.92,
     "width": 340,
