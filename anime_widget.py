@@ -1,0 +1,1018 @@
+"""
+Anime Widget - widget de desktop pentru Windows 11.
+
+Arata anime-urile din Watching / Plan to Watch (MyAnimeList sau AniList) care
+urmeaza sa apara sau au episoade noi, cu countdown, si trimite notificari
+Windows pentru episoade noi, premiere si sezoane noi anuntate.
+
+Pornire:   pythonw anime_widget.py      (sau AnimeWidget.exe dupa build)
+Click dreapta pe widget = meniu (setari, pornire cu Windows, iesire...).
+Trage de antet (zona cu "Anime") ca sa-l muti.
+"""
+from __future__ import annotations
+
+import ctypes
+import ctypes.wintypes as wt
+import logging
+import logging.handlers
+import os
+import queue
+import shutil
+import sys
+import threading
+import time
+import webbrowser
+import tkinter as tk
+from tkinter import font as tkfont
+
+import anime_core as core
+
+try:
+    from PIL import Image, ImageDraw, ImageOps, ImageTk
+    HAVE_PIL = True
+except Exception:  # noqa: BLE001 - Pillow e optional (fara el nu apar copertile)
+    HAVE_PIL = False
+
+log = logging.getLogger("anime_widget")
+
+# --------------------------------------------------------------------------- #
+# culori
+# --------------------------------------------------------------------------- #
+BG = "#15151b"
+BG_HOVER = "#22222b"
+BG_DLG = "#1c1c23"
+BG_FIELD = "#2a2a34"
+BORDER = "#2c2c36"
+LINE = "#26262f"
+FG = "#ececf1"
+FG_DIM = "#9a9aa8"
+FG_FAINT = "#6c6c7a"
+C_WATCH = "#3db4f2"
+C_PLAN = "#8d8d9e"
+C_SEQ = "#ffa94d"
+C_NEW = "#51cf66"
+C_SOON = "#ffd43b"
+C_TODAY = "#8fd3ff"
+C_ERR = "#ff6b6b"
+
+KIND_COLOR = {"CURRENT": C_WATCH, "REPEATING": C_WATCH, "PLANNING": C_PLAN, "SEQUEL": C_SEQ}
+URGENCY_COLOR = {"aired": C_NEW, "soon": C_SOON, "today": C_TODAY, "later": FG, "tba": FG_FAINT}
+
+ICON_REFRESH, ICON_MORE = "", ""     # Segoe Fluent Icons / MDL2 Assets
+
+# --------------------------------------------------------------------------- #
+# Win32
+# --------------------------------------------------------------------------- #
+user32 = ctypes.WinDLL("user32", use_last_error=True)
+kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+
+GWL_EXSTYLE = -20
+GWLP_HWNDPARENT = -8
+WS_EX_TOOLWINDOW = 0x00000080
+WS_EX_APPWINDOW = 0x00040000
+HWND_BOTTOM = 1
+SWP_NOSIZE, SWP_NOMOVE, SWP_NOACTIVATE = 0x0001, 0x0002, 0x0010
+SPI_GETWORKAREA = 0x0030
+
+user32.GetParent.argtypes = [wt.HWND]
+user32.GetParent.restype = wt.HWND
+user32.FindWindowW.argtypes = [wt.LPCWSTR, wt.LPCWSTR]
+user32.FindWindowW.restype = wt.HWND
+user32.GetForegroundWindow.restype = wt.HWND
+user32.SetForegroundWindow.argtypes = [wt.HWND]
+user32.SetWindowPos.argtypes = [wt.HWND, wt.HWND, ctypes.c_int, ctypes.c_int,
+                                ctypes.c_int, ctypes.c_int, wt.UINT]
+user32.GetWindowLongW.argtypes = [wt.HWND, ctypes.c_int]
+user32.GetWindowLongW.restype = ctypes.c_long
+user32.SetWindowLongW.argtypes = [wt.HWND, ctypes.c_int, ctypes.c_long]
+user32.SetWindowLongW.restype = ctypes.c_long
+user32.SystemParametersInfoW.argtypes = [wt.UINT, wt.UINT, ctypes.c_void_p, wt.UINT]
+user32.GetSystemMetrics.argtypes = [ctypes.c_int]
+_SetWindowLongPtr = getattr(user32, "SetWindowLongPtrW", None) or user32.SetWindowLongW
+_SetWindowLongPtr.argtypes = [wt.HWND, ctypes.c_int, ctypes.c_ssize_t]
+_SetWindowLongPtr.restype = ctypes.c_ssize_t
+kernel32.CreateMutexW.argtypes = [ctypes.c_void_p, wt.BOOL, wt.LPCWSTR]
+kernel32.CreateMutexW.restype = wt.HANDLE
+
+
+def set_dpi_awareness():
+    try:
+        ctypes.windll.shcore.SetProcessDpiAwareness(1)      # system DPI aware
+    except Exception:  # noqa: BLE001
+        try:
+            user32.SetProcessDPIAware()
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def dpi_scale(root):
+    try:
+        return max(1.0, user32.GetDpiForSystem() / 96.0)
+    except Exception:  # noqa: BLE001
+        return max(1.0, root.winfo_fpixels("1i") / 96.0)
+
+
+def work_area():
+    r = wt.RECT()
+    if user32.SystemParametersInfoW(SPI_GETWORKAREA, 0, ctypes.byref(r), 0):
+        return r.left, r.top, r.right, r.bottom
+    return 0, 0, user32.GetSystemMetrics(0), user32.GetSystemMetrics(1) - 48
+
+
+def virtual_screen():
+    x, y = user32.GetSystemMetrics(76), user32.GetSystemMetrics(77)
+    return x, y, x + user32.GetSystemMetrics(78), y + user32.GetSystemMetrics(79)
+
+
+def single_instance():
+    handle = kernel32.CreateMutexW(None, False, "Local\\AnimeDesktopWidget")
+    if ctypes.get_last_error() == 183:          # ERROR_ALREADY_EXISTS
+        return None
+    return handle
+
+
+def resource(name):
+    base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
+    return os.path.join(base, name)
+
+
+def ensure_icon_files():
+    os.makedirs(core.DATA_DIR, exist_ok=True)
+    out = {}
+    for name in ("icon.png", "icon.ico"):
+        src, dst = resource(name), os.path.join(core.DATA_DIR, name)
+        if os.path.exists(src) and (not os.path.exists(dst)
+                                    or os.path.getsize(src) != os.path.getsize(dst)):
+            try:
+                shutil.copyfile(src, dst)
+            except OSError:
+                pass
+        if not os.path.exists(dst) and HAVE_PIL:
+            try:
+                from make_icon import draw_icon
+                img = draw_icon(256)
+                if name.endswith(".ico"):
+                    img.save(dst, sizes=[(16, 16), (32, 32), (48, 48), (256, 256)])
+                else:
+                    img.save(dst)
+            except Exception:  # noqa: BLE001
+                log.exception("nu am putut genera iconita")
+        out[name] = dst if os.path.exists(dst) else None
+    return out["icon.png"], out["icon.ico"]
+
+
+def file_mtime(path):
+    try:
+        return os.path.getmtime(path)
+    except OSError:
+        return None
+
+
+# --------------------------------------------------------------------------- #
+# widgetul
+# --------------------------------------------------------------------------- #
+
+class AnimeWidget:
+    def __init__(self, icon_ico=None):
+        self.icon_ico = icon_ico
+        self.exit_requested = False
+        self.cfg = core.load_config()
+        self.cfg_mtime = file_mtime(core.CONFIG_PATH)
+        self.state = core.load_state(self.cfg)
+        self.snapshot = self.state.get("snapshot")
+        self.q = queue.Queue()
+        self.fetching = False
+        self.last_error = None
+        self.next_fetch = time.time() + 1
+        self.last_tick = time.time()
+        self.row_key = None
+        self.rows = []
+        self.photos = {}
+        self.dragging = False
+        self.menu_open = False
+        self.settings = None
+        self.hwnd = None
+        self._geo = None
+
+        self.root = tk.Tk()
+        self.root.withdraw()
+        self.root.report_callback_exception = self._tk_error
+        self.root.title(core.APP_NAME)
+        self.S = dpi_scale(self.root)
+        self._make_fonts()
+        self.root.overrideredirect(True)
+        self.root.configure(bg=BG)
+        self._apply_opacity()
+        self._build()
+        self.render(force=True)
+        self.root.deiconify()
+        self.root.update_idletasks()
+        self._setup_win32()
+        self._place()
+
+        self.root.after(250, self._poll_queue)
+        self.root.after(1500, self._zorder_loop)
+        self.root.after(1000, self._tick)
+        if not (self.cfg.get("username") or "").strip():
+            self.root.after(600, self.open_settings)
+
+    # ------------------------------------------------------------------ setup
+    def px(self, n):
+        return max(1, int(round(n * self.S)))
+
+    def _make_fonts(self):
+        fams = set(tkfont.families(self.root))
+        base = "Segoe UI Variable Text" if "Segoe UI Variable Text" in fams else "Segoe UI"
+        semi = next((f for f in ("Segoe UI Variable Text Semibold", "Segoe UI Semibold") if f in fams), None)
+        icon = next((f for f in ("Segoe Fluent Icons", "Segoe MDL2 Assets") if f in fams), None)
+
+        def F(size, bold=False, family=None):
+            fam = family or (semi if bold and semi else base)
+            weight = "bold" if bold and not semi and family is None else "normal"
+            return tkfont.Font(root=self.root, family=fam, size=-self.px(size), weight=weight)
+
+        self.f_head = F(14, True)
+        self.f_title = F(13, True)
+        self.f_sub = F(11.5)
+        self.f_cd = F(12.5, True)
+        self.f_small = F(11)
+        self.f_tiny = F(10.5)
+        self.f_badge = F(10.5, True)
+        self.has_icon_font = icon is not None
+        self.f_icon = F(12.5, family=icon) if icon else F(13)
+
+    def _apply_opacity(self):
+        try:
+            op = float(self.cfg.get("opacity", 0.92))
+        except (TypeError, ValueError):
+            op = 0.92
+        self.root.attributes("-alpha", min(max(op, 0.3), 1.0))
+
+    def _setup_win32(self):
+        try:
+            hwnd = user32.GetParent(self.root.winfo_id()) or self.root.winfo_id()
+            self.hwnd = hwnd
+            ex = user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
+            user32.SetWindowLongW(hwnd, GWL_EXSTYLE, (ex | WS_EX_TOOLWINDOW) & ~WS_EX_APPWINDOW)
+            # "proprietar" = desktopul -> widgetul ramane vizibil si la Win+D
+            progman = user32.FindWindowW("Progman", None)
+            if progman:
+                _SetWindowLongPtr(hwnd, GWLP_HWNDPARENT, progman)
+            # colturi rotunjite Windows 11
+            pref = ctypes.c_int(2)
+            ctypes.windll.dwmapi.DwmSetWindowAttribute(wt.HWND(hwnd), 33, ctypes.byref(pref), 4)
+        except Exception:  # noqa: BLE001
+            log.exception("setup win32")
+        self._push_bottom()
+
+    def _push_bottom(self):
+        if self.hwnd:
+            user32.SetWindowPos(self.hwnd, HWND_BOTTOM, 0, 0, 0, 0,
+                                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)
+
+    def _zorder_loop(self):
+        # "always on bottom": daca nu folosesti widgetul, il trimitem sub toate ferestrele
+        try:
+            if (not self.dragging and not self.menu_open
+                    and user32.GetForegroundWindow() != self.hwnd):
+                self._push_bottom()
+        except Exception:  # noqa: BLE001
+            pass
+        self.root.after(1500, self._zorder_loop)
+
+    def _tk_error(self, exc, val, tb):
+        log.error("eroare UI", exc_info=(exc, val, tb))
+
+    # ------------------------------------------------------------------ UI
+    def _build(self):
+        px = self.px
+        self.frame = tk.Frame(self.root, bg=BG, highlightthickness=1,
+                              highlightbackground=BORDER, highlightcolor=BORDER)
+        self.frame.pack(fill="both", expand=True)
+
+        hdr = tk.Frame(self.frame, bg=BG)
+        hdr.pack(fill="x", padx=px(12), pady=(px(10), px(6)))
+        d = px(8)
+        dot = tk.Canvas(hdr, width=d, height=d, bg=BG, highlightthickness=0)
+        dot.create_oval(0, 0, d - 1, d - 1, fill=C_WATCH, outline="")
+        dot.pack(side="left", padx=(0, px(7)))
+        self.lbl_head = tk.Label(hdr, text="Anime", font=self.f_head, fg=FG, bg=BG)
+        self.lbl_head.pack(side="left")
+        self.lbl_user = tk.Label(hdr, text="", font=self.f_small, fg=FG_FAINT, bg=BG)
+        self.lbl_user.pack(side="left", padx=(px(6), 0), pady=(px(2), 0))
+        self.btn_menu = tk.Label(hdr, text=ICON_MORE if self.has_icon_font else "⋯",
+                                 font=self.f_icon, fg=FG_DIM, bg=BG, cursor="hand2")
+        self.btn_menu.pack(side="right")
+        self.btn_refresh = tk.Label(hdr, text=ICON_REFRESH if self.has_icon_font else "⟳",
+                                    font=self.f_icon, fg=FG_DIM, bg=BG, cursor="hand2")
+        self.btn_refresh.pack(side="right", padx=(0, px(10)))
+        for w in (self.btn_menu, self.btn_refresh):
+            w.bind("<Enter>", lambda e: e.widget.config(fg=FG))
+            w.bind("<Leave>", lambda e: e.widget.config(fg=C_WATCH if (e.widget is self.btn_refresh and self.fetching) else FG_DIM))
+        self.btn_refresh.bind("<ButtonRelease-1>", lambda e: self.refresh_now())
+        self.btn_menu.bind("<ButtonRelease-1>", self.show_menu)
+        for w in (hdr, dot, self.lbl_head, self.lbl_user):
+            w.bind("<ButtonPress-1>", self._drag_start)
+            w.bind("<B1-Motion>", self._drag_move)
+            w.bind("<ButtonRelease-1>", self._drag_end)
+            w.configure(cursor="fleur")
+
+        tk.Frame(self.frame, bg=LINE, height=1).pack(fill="x", padx=px(12))
+        self.rows_frame = tk.Frame(self.frame, bg=BG)
+        self.rows_frame.pack(fill="x", pady=px(4))
+        tk.Frame(self.frame, bg=LINE, height=1).pack(fill="x", padx=px(12))
+
+        foot = tk.Frame(self.frame, bg=BG)
+        foot.pack(fill="x", padx=px(12), pady=(px(5), px(8)))
+        self.lbl_status = tk.Label(foot, text="", font=self.f_tiny, fg=FG_FAINT, bg=BG,
+                                   anchor="w", justify="left")
+        self.lbl_status.pack(side="left", fill="x", expand=True)
+        self.legend = tk.Frame(foot, bg=BG)
+        self.legend.pack(side="right")
+        for color, text in ((C_WATCH, "Watching"), (C_PLAN, "Plan"), (C_SEQ, "Sezon nou")):
+            s = px(6)
+            c = tk.Canvas(self.legend, width=s, height=s, bg=BG, highlightthickness=0)
+            c.create_oval(0, 0, s - 1, s - 1, fill=color, outline="")
+            c.pack(side="left", padx=(px(7), px(3)))
+            tk.Label(self.legend, text=text, font=self.f_tiny, fg=FG_FAINT, bg=BG).pack(side="left")
+        self._bind_context(self.frame)
+
+    def _bind_context(self, widget):
+        widget.bind("<Button-3>", self.show_menu)
+        for ch in widget.winfo_children():
+            self._bind_context(ch)
+
+    def _width(self):
+        try:
+            return self.px(max(260, int(self.cfg.get("width", 340))))
+        except (TypeError, ValueError):
+            return self.px(340)
+
+    def _ellipsize(self, text, font, maxw):
+        if maxw <= 0 or font.measure(text) <= maxw:
+            return text
+        lo, hi = 0, len(text)
+        while lo < hi:
+            mid = (lo + hi + 1) // 2
+            if font.measure(text[:mid].rstrip() + "…") <= maxw:
+                lo = mid
+            else:
+                hi = mid - 1
+        return text[:lo].rstrip() + "…"
+
+    def _thumb_size(self):
+        return self.px(30), self.px(42)
+
+    def _photo(self, it):
+        tw, th = self._thumb_size()
+        key = (it["id"], tw, th)
+        if key in self.photos:
+            return self.photos[key]
+        if not (HAVE_PIL and it.get("cover")):
+            return None
+        path = core.image_path(it["id"], it["cover"])
+        if not os.path.exists(path):
+            return None
+        try:
+            im = ImageOps.fit(Image.open(path).convert("RGB"), (tw, th), Image.LANCZOS).convert("RGBA")
+            big = Image.new("L", (tw * 4, th * 4), 0)
+            ImageDraw.Draw(big).rounded_rectangle((0, 0, tw * 4 - 1, th * 4 - 1),
+                                                  radius=self.px(5) * 4, fill=255)
+            im.putalpha(big.resize((tw, th), Image.LANCZOS))
+            ph = ImageTk.PhotoImage(im, master=self.root)
+            self.photos[key] = ph
+            return ph
+        except Exception:  # noqa: BLE001
+            log.warning("coperta %s nu poate fi deschisa", path)
+            return None
+
+    def _message_row(self, text, color=FG_DIM, command=None):
+        lbl = tk.Label(self.rows_frame, text=text, font=self.f_sub, fg=color, bg=BG,
+                       anchor="w", justify="left", wraplength=self._width() - self.px(32))
+        lbl.pack(fill="x", padx=self.px(14), pady=self.px(10))
+        if command:
+            lbl.configure(cursor="hand2")
+            lbl.bind("<ButtonRelease-1>", lambda e: command())
+
+    def _row_texts(self, it, avail_text):
+        cd_w = max(self.f_cd.measure(it["countdown"]),
+                   self.f_badge.measure(it["badge"]) if it["badge"] else 0)
+        maxw = avail_text - cd_w - self.px(12)
+        return (self._ellipsize(it["title"], self.f_title, maxw),
+                self._ellipsize(it["sub"], self.f_sub, maxw))
+
+    def _avail_text(self):
+        w = self._width() - self.px(2 + 12 + 3 + 10 + 10)
+        if self.cfg.get("show_covers", True) and HAVE_PIL:
+            w -= self._thumb_size()[0] + self.px(10)
+        return w
+
+    def _build_rows(self, items, extra):
+        for w in self.rows_frame.winfo_children():
+            w.destroy()
+        self.rows = []
+        px = self.px
+        show_covers = self.cfg.get("show_covers", True) and HAVE_PIL
+        avail = self._avail_text()
+        tw, th = self._thumb_size()
+        for it in items:
+            row = tk.Frame(self.rows_frame, bg=BG, cursor="hand2")
+            row.pack(fill="x", padx=px(6))
+            bar = tk.Frame(row, bg=KIND_COLOR.get(it["kind"], C_PLAN), width=px(3))
+            bar.pack(side="left", fill="y", pady=px(7), padx=(px(2), 0))
+            widgets = [row]
+            if show_covers:
+                cv = tk.Canvas(row, width=tw, height=th, bg=BG, highlightthickness=0)
+                ph = self._photo(it)
+                if ph:
+                    cv.create_image(0, 0, anchor="nw", image=ph)
+                else:
+                    cv.create_rectangle(0, 0, tw, th, fill=BG_HOVER, outline="")
+                cv.pack(side="left", padx=(px(8), 0), pady=px(5))
+                widgets.append(cv)
+            right = tk.Frame(row, bg=BG)
+            right.pack(side="right", padx=(px(4), px(8)))
+            cd = tk.Label(right, font=self.f_cd, bg=BG, anchor="e")
+            cd.pack(anchor="e")
+            badge = tk.Label(right, font=self.f_badge, fg=C_NEW, bg=BG, anchor="e")
+            badge.pack(anchor="e")
+            mid = tk.Frame(row, bg=BG)
+            mid.pack(side="left", fill="x", expand=True, padx=(px(8), 0), pady=px(5))
+            t = tk.Label(mid, font=self.f_title, fg=FG, bg=BG, anchor="w")
+            t.pack(fill="x")
+            s = tk.Label(mid, font=self.f_sub, fg=FG_DIM, bg=BG, anchor="w")
+            s.pack(fill="x")
+            widgets += [right, cd, badge, mid, t, s]
+            ref = {"row": row, "widgets": widgets, "cd": cd, "badge": badge, "title": t,
+                   "sub": s, "url": it["url"]}
+            for w in widgets:
+                w.bind("<Enter>", lambda e, r=ref: self._hover(r, True))
+                w.bind("<Leave>", lambda e, r=ref: self.root.after(15, self._hover_check, r))
+                w.bind("<ButtonRelease-1>", lambda e, r=ref: webbrowser.open(r["url"]))
+            self.rows.append(ref)
+            self._update_row(ref, it, avail)
+        if extra > 0:
+            url = ((self.snapshot or {}).get("user") or {}).get("url")
+            self._message_row(f"+ încă {extra} în listă", FG_FAINT,
+                              (lambda: webbrowser.open(url)) if url else None)
+        self._bind_context(self.rows_frame)
+
+    def _update_row(self, ref, it, avail):
+        title, sub = self._row_texts(it, avail)
+        ref["url"] = it["url"]
+        ref["title"].configure(text=title)
+        ref["sub"].configure(text=sub)
+        ref["cd"].configure(text=it["countdown"], fg=URGENCY_COLOR.get(it["urgency"], FG))
+        ref["badge"].configure(text=it["badge"] or "")
+
+    def _hover(self, ref, on):
+        color = BG_HOVER if on else BG
+        for w in ref["widgets"]:
+            try:
+                w.configure(bg=color)
+            except tk.TclError:
+                pass
+
+    def _hover_check(self, ref):
+        try:
+            x, y = self.root.winfo_pointerxy()
+            w = self.root.winfo_containing(x, y)
+        except (tk.TclError, KeyError):
+            w = None
+        while w is not None and w is not ref["row"]:
+            w = getattr(w, "master", None)
+        if w is None:
+            self._hover(ref, False)
+
+    def render(self, force=False):
+        now = time.time()
+        username = (self.cfg.get("username") or "").strip()
+        items = core.display_items(self.snapshot, self.cfg, now) if self.snapshot else []
+        try:
+            max_items = max(1, int(self.cfg.get("max_items", 8)))
+        except (TypeError, ValueError):
+            max_items = 8
+        shown, extra = items[:max_items], max(0, len(items) - max_items)
+        if not username:
+            mode = "setup"
+        elif not self.snapshot:
+            mode = "error" if self.last_error else "loading"
+        else:
+            mode = "items" if shown else "empty"
+        key = (mode, tuple((i["id"], i["kind"]) for i in shown), extra,
+               str(self.last_error) if mode == "error" else None)
+        if force or key != self.row_key:
+            self.row_key = key
+            for w in self.rows_frame.winfo_children():
+                w.destroy()
+            self.rows = []
+            if mode == "setup":
+                self._message_row("Conectează-ți lista MyAnimeList: click aici.", C_WATCH,
+                                  self.open_settings)
+            elif mode == "loading":
+                self._message_row("Se încarcă lista ta…")
+            elif mode == "error":
+                self._message_row(str(self.last_error), C_ERR)
+            elif mode == "empty":
+                self._message_row("Nimic programat în Watching / Plan to Watch.")
+            else:
+                self._build_rows(shown, extra)
+            self._bind_context(self.rows_frame)
+        elif mode == "items":
+            avail = self._avail_text()
+            for ref, it in zip(self.rows, shown):
+                self._update_row(ref, it, avail)
+
+        user = ((self.snapshot or {}).get("user") or {}).get("name") or username
+        site = "AniList" if self.cfg.get("platform") == "anilist" else "MAL"
+        self.lbl_user.configure(text=f"· {user} ({site})" if user else "")
+        self._update_status()
+        self._place()
+
+    def _update_status(self):
+        self.btn_refresh.configure(fg=C_WATCH if self.fetching else FG_DIM)
+        if self.fetching:
+            text, color = "Se actualizează…", FG_DIM
+        elif self.last_error and self.snapshot:
+            when = time.strftime("%H:%M", time.localtime(self.snapshot.get("fetched_at", 0)))
+            text = (f"Offline · date din {when}" if getattr(self.last_error, "offline", False)
+                    else f"{self.last_error}")
+            color = C_ERR
+        elif self.snapshot:
+            text = "Actualizat " + time.strftime("%H:%M", time.localtime(self.snapshot.get("fetched_at", 0)))
+            color = FG_FAINT
+        else:
+            text, color = "", FG_FAINT
+        long_msg = color == C_ERR and len(text) > 28
+        if long_msg:
+            self.legend.pack_forget()
+        elif not self.legend.winfo_ismapped():
+            self.legend.pack(side="right")
+        self.lbl_status.configure(text=text, fg=color,
+                                  wraplength=self._width() - self.px(28) if long_msg else 0)
+
+    def _place(self):
+        try:
+            self.root.update_idletasks()
+            w = self._width()
+            h = self.frame.winfo_reqheight()
+            margin = self.px(12)
+            pos = self.cfg.get("position")
+            if isinstance(pos, (list, tuple)) and len(pos) == 2:
+                x, bottom = int(pos[0]), int(pos[1])
+                vl, vt, vr, vb = virtual_screen()
+                x = min(max(x, vl), vr - w)
+                bottom = min(max(bottom, vt + h), vb)
+            else:
+                left, _top, _right, wb = work_area()
+                x, bottom = left + margin, wb - margin
+            geo = f"{w}x{h}+{x}+{bottom - h}"
+            if geo != self._geo and not self.dragging:
+                self._geo = geo
+                self.root.geometry(geo)
+        except tk.TclError:
+            pass
+
+    # ------------------------------------------------------------------ drag
+    def _drag_start(self, e):
+        self.dragging = True
+        self._dx = e.x_root - self.root.winfo_x()
+        self._dy = e.y_root - self.root.winfo_y()
+
+    def _drag_move(self, e):
+        if self.dragging:
+            self.root.geometry(f"+{e.x_root - self._dx}+{e.y_root - self._dy}")
+
+    def _drag_end(self, e):
+        if not self.dragging:
+            return
+        self.dragging = False
+        self.cfg["position"] = [self.root.winfo_x(), self.root.winfo_y() + self.root.winfo_height()]
+        self._save_cfg()
+        self._geo = None
+
+    # ------------------------------------------------------------------ meniu
+    def show_menu(self, e=None):
+        m = tk.Menu(self.root, tearoff=0)
+        url = ((self.snapshot or {}).get("user") or {}).get("url")
+        m.add_command(label="Reîmprospătează acum", command=self.refresh_now)
+        m.add_command(label="Deschide lista mea", command=lambda: url and webbrowser.open(url),
+                      state="normal" if url else "disabled")
+        m.add_separator()
+        m.add_command(label="Setări cont…", command=self.open_settings)
+        m.add_command(label="Opțiuni avansate (config.json)…", command=self.open_config_file)
+        self._var_auto = tk.BooleanVar(master=self.root, value=core.is_autostart())
+        m.add_checkbutton(label="Pornește cu Windows", variable=self._var_auto,
+                          command=lambda: self.set_autostart(self._var_auto.get()))
+        self._var_notif = tk.BooleanVar(master=self.root, value=bool(self.cfg.get("notifications", True)))
+        m.add_checkbutton(label="Notificări", variable=self._var_notif, command=self.toggle_notifications)
+        m.add_command(label="Trimite o notificare de test", command=self.test_notification)
+        m.add_command(label="Resetează poziția", command=self.reset_position)
+        m.add_separator()
+        m.add_command(label="Ieșire", command=self.quit)
+        x = e.x_root if e else self.root.winfo_rootx()
+        y = e.y_root if e else self.root.winfo_rooty()
+        self.menu_open = True
+        try:
+            if self.hwnd:
+                user32.SetForegroundWindow(self.hwnd)
+            m.tk_popup(x, y)
+        finally:
+            m.grab_release()
+            self.menu_open = False
+
+    def refresh_now(self):
+        self.next_fetch = 0
+        self.start_fetch()
+
+    def open_config_file(self):
+        try:
+            os.startfile(core.CONFIG_PATH)            # noqa: S606 - deschide in Notepad
+        except OSError:
+            os.startfile(os.path.dirname(core.CONFIG_PATH))
+
+    def set_autostart(self, enabled):
+        try:
+            core.set_autostart(enabled)
+        except OSError:
+            log.exception("autostart")
+
+    def toggle_notifications(self):
+        self.cfg["notifications"] = bool(self._var_notif.get())
+        self._save_cfg()
+
+    def test_notification(self):
+        items = core.display_items(self.snapshot, self.cfg) if self.snapshot else []
+        if items:
+            it = items[0]
+            ev = [{"kind": "test", "media_id": it["id"], "title": f"Test: {it['title']}",
+                   "body": f"{it['sub']} · {it['countdown']}", "url": it["url"],
+                   "cover": it["cover"], "banner": None}]
+        else:
+            ev = [{"kind": "test", "media_id": 0, "title": "Anime Widget",
+                   "body": "Notificările funcționează!", "url": None, "cover": None, "banner": None}]
+        self._notify(ev, force=True)
+
+    def reset_position(self):
+        self.cfg["position"] = None
+        self._save_cfg()
+        self._geo = None
+        self._place()
+
+    def quit(self):
+        self.exit_requested = True
+        self.root.destroy()
+
+    def _save_cfg(self):
+        core.save_config(self.cfg)
+        self.cfg_mtime = file_mtime(core.CONFIG_PATH)
+
+    # ------------------------------------------------------------------ setari
+    def open_settings(self):
+        if self.settings and self.settings.alive():
+            self.settings.top.lift()
+            self.settings.top.focus_force()
+            return
+        self.settings = SettingsDialog(self)
+
+    def apply_account(self, cfg, autostart=None):
+        changed = core.profile_key(cfg) != core.profile_key(self.cfg)
+        self.cfg = cfg
+        self._save_cfg()
+        if autostart is not None:
+            self.set_autostart(autostart)
+        if changed:
+            self.state = core.load_state(cfg)
+            self.snapshot = None
+            self.last_error = None
+        self.fetching = False
+        self.refresh_now()
+        self.render(force=True)
+
+    # ------------------------------------------------------------------ date
+    def start_fetch(self):
+        if self.fetching or not (self.cfg.get("username") or "").strip():
+            return
+        self.fetching = True
+        self._update_status()
+        cfg = dict(self.cfg)
+        prof = core.profile_key(cfg)
+
+        def work():
+            try:
+                snap = core.fetch_snapshot(cfg)
+                try:
+                    core.download_covers(snap, cfg)
+                except Exception:  # noqa: BLE001
+                    log.exception("coperti")
+                self.q.put(("snapshot", (prof, snap)))
+            except core.ApiError as err:
+                self.q.put(("error", (prof, err)))
+            except Exception as err:  # noqa: BLE001
+                log.exception("fetch")
+                self.q.put(("error", (prof, core.ApiError(f"Eroare neașteptată: {err}"))))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _poll_queue(self):
+        try:
+            while True:
+                kind, payload = self.q.get_nowait()
+                if kind == "snapshot":
+                    self._on_snapshot(*payload)
+                elif kind == "error":
+                    self._on_error(*payload)
+                elif kind == "validated":
+                    dlg, cfg, err, auto = payload
+                    if dlg.alive():
+                        dlg.on_validated(cfg, err, auto)
+        except queue.Empty:
+            pass
+        self.root.after(250, self._poll_queue)
+
+    def _on_snapshot(self, prof, snap):
+        if prof != core.profile_key(self.cfg):
+            return
+        self.fetching = False
+        now = time.time()
+        first = not self.state.get("initialized")
+        events = core.compute_events(snap, self.state, self.cfg, now)
+        core.prune_state(snap, self.state)
+        self.state["initialized"] = True
+        self.state["snapshot"] = snap
+        try:
+            core.save_state(self.state)
+        except OSError:
+            log.exception("save_state")
+        self.snapshot = snap
+        self.last_error = None
+        log.info("actualizat: %s intrari, %s programate", snap.get("list_count"),
+                 len(core.display_items(snap, self.cfg, now)))
+        if first:
+            n = len(core.display_items(snap, self.cfg, now))
+            self._notify([{"kind": "welcome", "media_id": 0, "title": "Anime Widget e activ",
+                           "body": f"Urmăresc {snap.get('list_count', 0)} anime din lista ta "
+                                   f"({n} programate). Te anunț la episoade și sezoane noi.",
+                           "url": (snap.get("user") or {}).get("url"), "cover": None, "banner": None}])
+        elif events:
+            self._notify(events)
+        try:
+            interval = max(15, int(self.cfg.get("refresh_minutes", 60))) * 60
+        except (TypeError, ValueError):
+            interval = 3600
+        nxt = now + interval
+        soon = core.soonest_airing(snap, now)
+        if soon and soon + 300 < nxt:          # reverifica imediat dupa urmatorul episod
+            nxt = max(soon + 300, now + 120)
+        self.next_fetch = nxt
+        self.photos.clear()
+        self.render(force=True)
+
+    def _on_error(self, prof, err):
+        if prof != core.profile_key(self.cfg):
+            return
+        self.fetching = False
+        self.last_error = err
+        log.warning("actualizare esuata: %s", err)
+        self.next_fetch = time.time() + (180 if err.offline else 1800 if err.fatal else 600)
+        self.render(force=not self.snapshot)
+
+    def _notify(self, events, force=False):
+        if not events or not (force or self.cfg.get("notifications", True)):
+            return
+        url = ((self.snapshot or {}).get("user") or {}).get("url")
+        button = "Deschide pe AniList" if self.cfg.get("platform") == "anilist" else "Deschide pe MAL"
+        threading.Thread(target=core.send_events, args=(events, url, button), daemon=True).start()
+
+    def _check_config_file(self):
+        m = file_mtime(core.CONFIG_PATH)
+        if not m or m == self.cfg_mtime:
+            return
+        old = self.cfg
+        self.cfg = core.load_config()
+        self.cfg_mtime = file_mtime(core.CONFIG_PATH)
+        log.info("config.json modificat - reincarc")
+        if core.profile_key(old) != core.profile_key(self.cfg):
+            self.state = core.load_state(self.cfg)
+            self.snapshot = None
+            self.last_error = None
+            self.next_fetch = 0
+        elif (old.get("sequel_formats") != self.cfg.get("sequel_formats")
+              or old.get("mal_client_id") != self.cfg.get("mal_client_id")):
+            self.next_fetch = 0
+        elif old.get("refresh_minutes") != self.cfg.get("refresh_minutes"):
+            self.next_fetch = time.time() + 5
+        self._apply_opacity()
+        self.photos.clear()
+        self._geo = None
+        self.render(force=True)
+
+    def _tick(self):
+        now = time.time()
+        try:
+            if now - self.last_tick > 120:            # PC-ul s-a trezit din sleep
+                self.next_fetch = min(self.next_fetch, now + 20)
+            self.last_tick = now
+            self._check_config_file()
+            if self.snapshot and self.state.get("initialized"):
+                events = core.compute_events(self.snapshot, self.state, self.cfg, now)
+                if events:
+                    core.save_state(self.state)
+                    self._notify(events)
+            if now >= self.next_fetch and not self.fetching:
+                self.start_fetch()
+            self.render()
+        except Exception:  # noqa: BLE001
+            log.exception("tick")
+        self.root.after(15000, self._tick)
+
+    def run(self):
+        self.root.mainloop()
+
+
+# --------------------------------------------------------------------------- #
+# fereastra de setari
+# --------------------------------------------------------------------------- #
+
+class SettingsDialog:
+    def __init__(self, app: AnimeWidget):
+        self.app = app
+        cfg = app.cfg
+        px = app.px
+        first_run = not (cfg.get("username") or "").strip()
+        top = self.top = tk.Toplevel(app.root)
+        top.withdraw()
+        top.title("Anime Widget – cont")
+        top.configure(bg=BG_DLG)
+        top.resizable(False, False)
+        if app.icon_ico:
+            try:
+                top.iconbitmap(app.icon_ico)
+            except tk.TclError:
+                pass
+        body = tk.Frame(top, bg=BG_DLG)
+        body.pack(padx=px(20), pady=px(18))
+
+        def label(text, row, **kw):
+            tk.Label(body, text=text, font=app.f_small, fg=FG_DIM, bg=BG_DLG, anchor="w", **kw).grid(
+                row=row, column=0, sticky="w", pady=px(5), padx=(0, px(12)))
+
+        tk.Label(body, text="Conectează-ți lista de anime", font=app.f_head, fg=FG,
+                 bg=BG_DLG).grid(row=0, column=0, columnspan=2, sticky="w")
+        tk.Label(body, text="Lista trebuie să fie publică. Nu e nevoie de parolă.",
+                 font=app.f_sub, fg=FG_FAINT, bg=BG_DLG).grid(row=1, column=0, columnspan=2,
+                                                             sticky="w", pady=(px(2), px(12)))
+        label("Platformă", 2)
+        self.var_platform = tk.StringVar(master=top, value=cfg.get("platform", "mal"))
+        plat = tk.Frame(body, bg=BG_DLG)
+        plat.grid(row=2, column=1, sticky="w")
+        for val, text in (("mal", "MyAnimeList"), ("anilist", "AniList")):
+            tk.Radiobutton(plat, text=text, value=val, variable=self.var_platform,
+                           command=self._toggle, font=app.f_small, bg=BG_DLG, fg=FG,
+                           selectcolor=BG_FIELD, activebackground=BG_DLG, activeforeground=FG,
+                           highlightthickness=0, bd=0).pack(side="left", padx=(0, px(14)))
+
+        def entry(var, row):
+            e = tk.Entry(body, textvariable=var, font=app.f_small, bg=BG_FIELD, fg=FG,
+                         insertbackground=FG, relief="flat", width=30,
+                         disabledbackground=BG_DLG, disabledforeground=FG_FAINT,
+                         highlightthickness=1, highlightbackground=BORDER, highlightcolor=C_WATCH)
+            e.grid(row=row, column=1, sticky="we", pady=px(5), ipady=px(4))
+            return e
+
+        label("Username", 3)
+        self.var_user = tk.StringVar(master=top, value=cfg.get("username", ""))
+        self.e_user = entry(self.var_user, 3)
+        label("MAL Client ID", 4)
+        self.var_cid = tk.StringVar(master=top, value=cfg.get("mal_client_id", ""))
+        self.e_cid = entry(self.var_cid, 4)
+        self.hint = tk.Label(body, text="Opțional – doar dacă lista ta MAL e privată.\n"
+                                        "Îl obții gratuit de pe myanimelist.net/apiconfig",
+                             font=app.f_tiny, fg=FG_FAINT, bg=BG_DLG, justify="left", cursor="hand2")
+        self.hint.grid(row=5, column=1, sticky="w")
+        self.hint.bind("<ButtonRelease-1>",
+                       lambda e: webbrowser.open("https://myanimelist.net/apiconfig"))
+
+        self.var_auto = tk.BooleanVar(master=top, value=True if first_run else core.is_autostart())
+        tk.Checkbutton(body, text="Pornește automat cu Windows", variable=self.var_auto,
+                       font=app.f_small, bg=BG_DLG, fg=FG, selectcolor=BG_FIELD,
+                       activebackground=BG_DLG, activeforeground=FG, highlightthickness=0,
+                       bd=0).grid(row=6, column=0, columnspan=2, sticky="w", pady=(px(12), 0))
+
+        self.status = tk.Label(body, text="", font=app.f_small, fg=FG_DIM, bg=BG_DLG,
+                               justify="left", wraplength=px(380))
+        self.status.grid(row=7, column=0, columnspan=2, sticky="w", pady=(px(10), 0))
+
+        btns = tk.Frame(body, bg=BG_DLG)
+        btns.grid(row=8, column=0, columnspan=2, sticky="e", pady=(px(12), 0))
+        self.b_cancel = tk.Button(btns, text="Anulează", command=self.close, font=app.f_small,
+                                  bg=BG_FIELD, fg=FG, activebackground=BG_HOVER, activeforeground=FG,
+                                  relief="flat", bd=0, padx=px(14), pady=px(5), cursor="hand2")
+        self.b_cancel.pack(side="right")
+        self.b_save = tk.Button(btns, text="Salvează", command=self.save, font=app.f_small,
+                                bg=C_WATCH, fg="#0b1620", activebackground="#68c6f5",
+                                activeforeground="#0b1620", relief="flat", bd=0,
+                                padx=px(16), pady=px(5), cursor="hand2")
+        self.b_save.pack(side="right", padx=(0, px(8)))
+
+        top.bind("<Return>", lambda e: self.save())
+        top.bind("<Escape>", lambda e: self.close())
+        top.protocol("WM_DELETE_WINDOW", self.close)
+        self._toggle()
+        top.update_idletasks()
+        try:   # bara de titlu intunecata (Windows 11)
+            hwnd = user32.GetParent(top.winfo_id()) or top.winfo_id()
+            dark = ctypes.c_int(1)
+            ctypes.windll.dwmapi.DwmSetWindowAttribute(wt.HWND(hwnd), 20, ctypes.byref(dark), 4)
+        except Exception:  # noqa: BLE001
+            pass
+        w, h = top.winfo_reqwidth(), top.winfo_reqheight()
+        top.geometry(f"+{(top.winfo_screenwidth() - w) // 2}+{(top.winfo_screenheight() - h) // 3}")
+        top.deiconify()
+        top.attributes("-topmost", True)
+        top.after(300, lambda: top.attributes("-topmost", False) if self.alive() else None)
+        top.focus_force()
+        self.e_user.focus_set()
+
+    def alive(self):
+        try:
+            return bool(self.top.winfo_exists())
+        except tk.TclError:
+            return False
+
+    def _toggle(self):
+        mal = self.var_platform.get() == "mal"
+        self.e_cid.configure(state="normal" if mal else "disabled")
+
+    def save(self):
+        user = self.var_user.get().strip()
+        if not user:
+            self.status.configure(text="Scrie username-ul.", fg=C_ERR)
+            return
+        cfg = dict(self.app.cfg, platform=self.var_platform.get(), username=user,
+                   mal_client_id=self.var_cid.get().strip())
+        auto = bool(self.var_auto.get())
+        self.status.configure(text="Verific contul…", fg=FG_DIM)
+        self.b_save.configure(state="disabled")
+
+        def work():
+            err = None
+            try:
+                core.validate_account(cfg)
+            except Exception as e:  # noqa: BLE001
+                err = e
+            self.app.q.put(("validated", (self, cfg, err, auto)))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def on_validated(self, cfg, err, auto):
+        self.b_save.configure(state="normal")
+        if err is not None and not getattr(err, "offline", False):
+            self.status.configure(text=str(err), fg=C_ERR)
+            return
+        self.app.apply_account(cfg, autostart=auto)
+        self.close()
+
+    def close(self):
+        try:
+            self.top.destroy()
+        except tk.TclError:
+            pass
+
+
+# --------------------------------------------------------------------------- #
+
+def setup_logging():
+    os.makedirs(core.DATA_DIR, exist_ok=True)
+    handler = logging.handlers.RotatingFileHandler(core.LOG_PATH, maxBytes=512_000,
+                                                   backupCount=1, encoding="utf-8")
+    handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
+    log.addHandler(handler)
+    log.setLevel(logging.INFO)
+
+
+def main():
+    setup_logging()
+    set_dpi_awareness()
+    mutex = single_instance()
+    if mutex is None:
+        try:
+            core.show_toast("Anime Widget rulează deja",
+                            "Îl găsești pe desktop (apasă Win+D).")
+        except Exception:  # noqa: BLE001
+            pass
+        return
+    _png, ico = ensure_icon_files()
+    log.info("pornit (v%s, Pillow=%s)", core.VERSION, HAVE_PIL)
+    while True:
+        app = AnimeWidget(ico)
+        app.run()
+        if app.exit_requested:
+            break
+        # fereastra a fost distrusa din exterior (ex. explorer.exe repornit) -> o refacem
+        log.warning("fereastra inchisa din exterior - repornesc in 5 s")
+        time.sleep(5)
+
+
+if __name__ == "__main__":
+    main()

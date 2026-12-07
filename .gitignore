@@ -1,0 +1,11 @@
+# mediu virtual si artefacte de build (le genereaza install.bat)
+.venv/
+build/
+dist/
+*.spec
+__pycache__/
+*.pyc
+
+# iconitele sunt generate de make_icon.py la instalare
+icon.png
+icon.ico
