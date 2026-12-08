@@ -22,6 +22,7 @@ import sys
 import threading
 import time
 import webbrowser
+from datetime import datetime
 import tkinter as tk
 from tkinter import font as tkfont
 
@@ -225,6 +226,8 @@ def apply_palette(name):
 
 apply_palette("dark")
 
+ICON_CALENDAR, ICON_LIST = "", ""     # Segoe Fluent Icons / MDL2 Assets
+
 ICON_REFRESH, ICON_MORE = "", ""     # Segoe Fluent Icons / MDL2 Assets
 
 # --------------------------------------------------------------------------- #
@@ -364,12 +367,16 @@ class AnimeWidget:
         # After a start or a wake from sleep, wait (up to 90 s) for fresh data before
         # working out what was missed, so it all arrives in one go with correct numbers.
         self.events_hold_until = time.time() + 90
+        upd = self.state.get("update_available")
+        self.update_info = (tuple(upd) if isinstance(upd, list) and len(upd) == 2
+                            and core._version_tuple(upd[0]) > core._version_tuple(core.VERSION) else None)
         self.row_key = None
         self.rows = []
         self.photos = {}
         self.dragging = False
         self.menu_open = False
         self.settings = None
+        self.calendar_dlg = None
         self.hwnd = None
         self._geo = None
         self._theme = apply_palette(self.cfg.get("theme", "dark"))
@@ -419,6 +426,7 @@ class AnimeWidget:
         self.f_small = F(11)
         self.f_tiny = F(10.5)
         self.f_badge = F(10.5, True)
+        self.f_day = F(10.5, True)
         self.has_icon_font = icon is not None
         self.f_icon = F(12.5, family=icon) if icon else F(13)
 
@@ -506,10 +514,14 @@ class AnimeWidget:
         self.btn_refresh = tk.Label(hdr, text=ICON_REFRESH if self.has_icon_font else "⟳",
                                     font=self.f_icon, fg=FG_DIM, bg=BG, cursor="hand2")
         self.btn_refresh.pack(side="right", padx=(0, px(10)))
-        for w in (self.btn_menu, self.btn_refresh):
+        self.btn_view = tk.Label(hdr, text="", font=self.f_icon, fg=FG_DIM, bg=BG, cursor="hand2")
+        self.btn_view.pack(side="right", padx=(0, px(10)))
+        self._update_view_button()
+        for w in (self.btn_menu, self.btn_refresh, self.btn_view):
             w.bind("<Enter>", lambda e: e.widget.config(fg=FG))
             w.bind("<Leave>", lambda e: e.widget.config(fg=C_WATCH if (e.widget is self.btn_refresh and self.fetching) else FG_DIM))
         self.btn_refresh.bind("<ButtonRelease-1>", lambda e: self.refresh_now())
+        self.btn_view.bind("<ButtonRelease-1>", lambda e: self.toggle_view())
         self.btn_menu.bind("<ButtonRelease-1>", self.show_menu)
         for w in (hdr, dot, self.lbl_head, self.lbl_user):
             w.bind("<ButtonPress-1>", self._drag_start)
@@ -676,11 +688,95 @@ class AnimeWidget:
             url = ((self.snapshot or {}).get("user") or {}).get("url")
             self._message_row(f"+ {extra} more", FG_FAINT,
                               (lambda: webbrowser.open(url)) if url else None)
+        self._bind_row_menus()
+
+    # ------------------------------------------------------------------ week calendar
+    def _update_view_button(self):
+        week = self.cfg.get("view") == "week"
+        if self.has_icon_font:
+            self.btn_view.configure(text=ICON_LIST if week else ICON_CALENDAR)
+        else:
+            self.btn_view.configure(text="≡" if week else "▦")
+
+    def toggle_view(self):
+        self.cfg["view"] = "list" if self.cfg.get("view") == "week" else "week"
+        self._save_cfg()
+        self._update_view_button()
+        self.render(force=True)
+
+    def _build_week(self, week, now):
+        """Seven days, each with what airs that day: 'TODAY · TUE 8 / 16:00 Black Clover – Ep 11'."""
+        px = self.px
+        lang = self.cfg.get("title_language", "romaji")
+        platform = self.cfg.get("platform")
+        time_w = self.f_sub.measure("00:00")
+        for d in range(7):
+            ds, de = core.day_bounds(now, d)
+            todays = [x for x in week if ds <= x["ts"] < de]
+            dt = datetime.fromtimestamp(ds)
+            wd = core.WEEKDAYS[dt.weekday()].upper()
+            name = f"TODAY · {wd} {dt.day}" if d == 0 else \
+                f"TOMORROW · {wd} {dt.day}" if d == 1 else f"{wd} {dt.day}"
+            head = tk.Frame(self.rows_frame, bg=BG)
+            head.pack(fill="x", padx=px(14), pady=(px(7) if d else px(3), px(1)))
+            tk.Label(head, text=name, font=self.f_day, fg=C_WATCH if d == 0 else FG_DIM,
+                     bg=BG).pack(side="left")
+            if not todays:
+                tk.Label(head, text="nothing airing", font=self.f_tiny, fg=FG_FAINT,
+                         bg=BG).pack(side="right")
+            for x in todays[:4]:
+                self._week_row(x, now, lang, platform, time_w)
+            if len(todays) > 4:
+                tk.Label(self.rows_frame, text=f"+ {len(todays) - 4} more", font=self.f_tiny,
+                         fg=FG_FAINT, bg=BG, anchor="w").pack(fill="x", padx=px(36))
+        self._bind_row_menus()
+
+    def _bind_row_menus(self):
+        """Right-click: the general menu everywhere, plus an anime's own links on its row."""
         self._bind_context(self.rows_frame)
+        for ref in self.rows:
+            for w in ref["widgets"]:
+                w.bind("<Button-3>", lambda e, r=ref: self.show_menu(e, r.get("item")))
+
+    def _week_row(self, x, now, lang, platform, time_w):
+        px = self.px
+        m = x["media"]
+        aired = x["ts"] <= now
+        title = core.pick_title(m.get("title"), lang)
+        ep_text = core.episode_label(x) + ("  ✓" if aired and x["exact"] else "")
+        when = datetime.fromtimestamp(x["ts"]).strftime("%H:%M") if x["exact"] else "—"
+        item = {"title": title, "url": core.media_url(m, platform), "streams": m.get("streams") or []}
+        row = tk.Frame(self.rows_frame, bg=BG, cursor="hand2")
+        row.pack(fill="x", padx=px(8))
+        s = px(6)
+        dot = tk.Canvas(row, width=s, height=s, bg=BG, highlightthickness=0)
+        dot.create_oval(0, 0, s - 1, s - 1, fill=KIND_COLOR.get(x["kind"], C_PLAN), outline="")
+        dot.pack(side="left", padx=(px(8), px(7)))
+        tf = tk.Frame(row, width=time_w + px(2), height=self.f_sub.metrics("linespace"), bg=BG)
+        tf.pack_propagate(False)
+        tf.pack(side="left")
+        t = tk.Label(tf, text=when, font=self.f_sub, fg=FG_FAINT if aired else FG_DIM, bg=BG,
+                     anchor="w")
+        t.pack(fill="both", expand=True)
+        ep = tk.Label(row, text=ep_text, font=self.f_tiny, fg=FG_FAINT, bg=BG)
+        ep.pack(side="right", padx=(px(6), px(8)))
+        avail = (self._width() - px(2 + 8 + 8 + 7 + 8 + 8 + 6) - s - time_w
+                 - self.f_tiny.measure(ep_text) - px(8))
+        name = tk.Label(row, text=self._ellipsize(title, self.f_sub, avail), font=self.f_sub,
+                        fg=FG_FAINT if aired else FG, bg=BG, anchor="w")
+        name.pack(side="left", fill="x", expand=True, padx=(px(8), 0), pady=px(2))
+        widgets = [row, dot, tf, t, ep, name]
+        ref = {"row": row, "widgets": widgets, "item": item, "url": item["url"]}
+        for w in widgets:
+            w.bind("<Enter>", lambda e, r=ref: self._hover(r, True))
+            w.bind("<Leave>", lambda e, r=ref: self.root.after(15, self._hover_check, r))
+            w.bind("<ButtonRelease-1>", lambda e, r=ref: webbrowser.open(r["url"]))
+        self.rows.append(ref)
 
     def _update_row(self, ref, it, avail):
         title, sub = self._row_texts(it, avail)
         ref["url"] = it["url"]
+        ref["item"] = it
         ref["title"].configure(text=title)
         ref["sub"].configure(text=sub)
         ref["cd"].configure(text=it["countdown"], fg=URGENCY_COLOR.get(it["urgency"], FG))
@@ -714,14 +810,22 @@ class AnimeWidget:
         except (TypeError, ValueError):
             max_items = 6
         shown, extra = items[:max_items], max(0, len(items) - max_items)
+        week = None
         if not username:
             mode = "setup"
         elif not self.snapshot:
             mode = "error" if self.last_error else "loading"
+        elif self.cfg.get("view") == "week":
+            mode = "week"
+            t0, _ = core.day_bounds(now, 0)
+            week = core.schedule(self.snapshot, self.cfg, t0, core.day_bounds(now, 6)[1])
+            shown, extra = [], 0
         else:
             mode = "items" if shown else "empty"
         key = (mode, tuple((i["id"], i["kind"]) for i in shown), extra,
-               str(self.last_error) if mode == "error" else None)
+               str(self.last_error) if mode == "error" else None,
+               (core.day_bounds(now)[0], tuple((x["media"]["id"], x["ep"], x["ts"], x["ts"] <= now)
+                                              for x in week)) if week is not None else None)
         if force or key != self.row_key:
             self.row_key = key
             for w in self.rows_frame.winfo_children():
@@ -736,9 +840,11 @@ class AnimeWidget:
                 self._message_row(str(self.last_error), C_ERR)
             elif mode == "empty":
                 self._message_row("Nothing scheduled in Watching / Plan to Watch.")
+            elif mode == "week":
+                self._build_week(week, now)
             else:
                 self._build_rows(shown, extra)
-            self._bind_context(self.rows_frame)
+            self._bind_row_menus()
         elif mode == "items":
             avail = self._avail_text()
             for ref, it in zip(self.rows, shown):
@@ -813,9 +919,24 @@ class AnimeWidget:
         self._geo = None
 
     # ------------------------------------------------------------------ menu
-    def show_menu(self, e=None):
+    def show_menu(self, e=None, item=None):
         m = tk.Menu(self.root, tearoff=0)
         url = ((self.snapshot or {}).get("user") or {}).get("url")
+        if item:
+            title = item["title"] if len(item["title"]) <= 38 else item["title"][:37] + "…"
+            m.add_command(label=title, state="disabled")
+            for s in item.get("streams") or []:
+                m.add_command(label=f"▶  Watch on {s['site']}",
+                              command=lambda u=s["url"]: webbrowser.open(u))
+            if not item.get("streams"):
+                m.add_command(label="▶  No official streaming link yet", state="disabled")
+            site = "AniList" if self.cfg.get("platform") == "anilist" else "MAL"
+            m.add_command(label=f"Open on {site}", command=lambda u=item["url"]: webbrowser.open(u))
+            m.add_separator()
+        if self.update_info:
+            tag, link = self.update_info
+            m.add_command(label=f"⬆  Update available: {tag}", command=lambda: webbrowser.open(link))
+            m.add_separator()
         m.add_command(label="Refresh now", command=self.refresh_now)
         m.add_command(label="Open my list", command=lambda: url and webbrowser.open(url),
                       state="normal" if url else "disabled")
@@ -826,6 +947,8 @@ class AnimeWidget:
             themes.add_radiobutton(label=label, value=key, variable=self._var_theme,
                                    command=lambda: self.set_theme(self._var_theme.get()))
         m.add_cascade(label="Theme", menu=themes)
+        self._var_week = tk.BooleanVar(master=self.root, value=self.cfg.get("view") == "week")
+        m.add_checkbutton(label="Week calendar", variable=self._var_week, command=self.toggle_view)
         self._var_top = tk.BooleanVar(master=self.root, value=self._on_top())
         m.add_checkbutton(label="Always on top", variable=self._var_top,
                           command=lambda: self.set_always_on_top(self._var_top.get()))
@@ -848,7 +971,18 @@ class AnimeWidget:
         self._var_rem_prem = tk.BooleanVar(master=self.root, value=bool(self.cfg.get("remind_premieres", True)))
         rem.add_checkbutton(label="Premieres and new seasons", variable=self._var_rem_prem,
                             command=lambda: self.set_cfg_flag("remind_premieres", self._var_rem_prem.get()))
+        rem.add_separator()
+        self._var_nudge = tk.BooleanVar(master=self.root, value=bool(self.cfg.get("nudge_unwatched", True)))
+        site = "AniList" if self.cfg.get("platform") == "anilist" else "MAL"
+        rem.add_checkbutton(label=f"Episodes not marked as watched (forgot to update {site}?)",
+                            variable=self._var_nudge,
+                            command=lambda: self.set_cfg_flag("nudge_unwatched", self._var_nudge.get()))
+        self._var_digest = tk.BooleanVar(master=self.root, value=bool(self.cfg.get("daily_digest", True)))
+        rem.add_checkbutton(label="Today's schedule every morning", variable=self._var_digest,
+                            command=lambda: self.set_cfg_flag("daily_digest", self._var_digest.get()))
         m.add_cascade(label="Reminders", menu=rem)
+        m.add_command(label="Add to Windows calendar…", command=self.open_calendar_dialog,
+                      state="normal" if self.snapshot else "disabled")
         m.add_separator()
         m.add_command(label="Account settings…", command=self.open_settings)
         m.add_command(label="Advanced options (config.json)…", command=self.open_config_file)
@@ -950,6 +1084,18 @@ class AnimeWidget:
             return
         self.settings = SettingsDialog(self)
 
+    def open_calendar_dialog(self):
+        if not self.snapshot:
+            return
+        if self.calendar_dlg and self.calendar_dlg.alive():
+            self.calendar_dlg.close()
+        try:
+            path, count = core.write_ics(self.snapshot, self.cfg)
+        except Exception:  # noqa: BLE001
+            log.exception("calendar file")
+            return
+        self.calendar_dlg = CalendarDialog(self, path, count)
+
     def apply_account(self, cfg, autostart=None):
         changed = core.profile_key(cfg) != core.profile_key(self.cfg)
         self.cfg = cfg
@@ -973,8 +1119,15 @@ class AnimeWidget:
         self._update_status()
         cfg = dict(self.cfg)
         prof = core.profile_key(cfg)
+        want_update = (cfg.get("check_updates", True)
+                       and time.time() - (self.state.get("update_checked") or 0) > 20 * 3600)
 
         def work():
+            if want_update:
+                try:
+                    self.q.put(("update", (core.check_latest_release(),)))
+                except Exception as err:  # noqa: BLE001 - not important, try again tomorrow
+                    log.warning("update check failed: %s", err)
             try:
                 snap = core.fetch_snapshot(cfg)
                 try:
@@ -998,6 +1151,8 @@ class AnimeWidget:
                     self._on_snapshot(*payload)
                 elif kind == "error":
                     self._on_error(*payload)
+                elif kind == "update":
+                    self._on_update(*payload)
                 elif kind == "validated":
                     dlg, cfg, err, auto = payload
                     if dlg.alive():
@@ -1023,6 +1178,10 @@ class AnimeWidget:
             log.exception("save_state")
         self.snapshot = snap
         self.last_error = None
+        try:
+            core.write_ics(snap, self.cfg, now)
+        except Exception:  # noqa: BLE001
+            log.exception("calendar file")
         log.info("updated: %s entries, %s scheduled", snap.get("list_count"),
                  len(core.display_items(snap, self.cfg, now)))
         if first:
@@ -1044,6 +1203,24 @@ class AnimeWidget:
         self.next_fetch = nxt
         self.photos.clear()
         self.render(force=True)
+
+    def _on_update(self, result):
+        self.state["update_checked"] = time.time()
+        self.update_info = result
+        self.state["update_available"] = list(result) if result else None
+        if result:
+            tag, url = result
+            log.info("update available: %s", tag)
+            if self.state.get("update_notified") != tag:
+                self.state["update_notified"] = tag
+                self._notify([{"kind": "update", "media_id": 0,
+                               "title": f"Anime Widget {tag} is available",
+                               "body": f"You have v{core.VERSION}. See what's new and download it.",
+                               "url": url, "cover": None, "banner": None, "button": "Download"}])
+        try:
+            core.save_state(self.state)
+        except OSError:
+            log.exception("save_state")
 
     def _on_error(self, prof, err):
         if prof != core.profile_key(self.cfg):
@@ -1086,6 +1263,7 @@ class AnimeWidget:
             self.next_fetch = time.time() + 5
         self._apply_opacity()
         self._apply_topmost()
+        self._update_view_button()
         self.photos.clear()
         if old.get("theme") != self.cfg.get("theme") or old.get("width") != self.cfg.get("width"):
             self._theme = apply_palette(self.cfg.get("theme", "dark"))
@@ -1105,9 +1283,9 @@ class AnimeWidget:
                 self._theme = apply_palette("auto")       # Windows switched light/dark
                 self._rebuild_ui()
             if self.snapshot and self.state.get("initialized") and now >= self.events_hold_until:
-                before = set(self.state.get("reminded") or {})
+                before = self._state_sig()
                 events = core.compute_events(self.snapshot, self.state, self.cfg, now)
-                if events or set(self.state.get("reminded") or {}) != before:
+                if events or self._state_sig() != before:
                     core.save_state(self.state)
                 if events:
                     self._notify(events)
@@ -1117,6 +1295,12 @@ class AnimeWidget:
         except Exception:  # noqa: BLE001
             log.exception("tick")
         self.root.after(15000, self._tick)
+
+    def _state_sig(self):
+        """What compute_events may change between fetches (to know when to save state.json)."""
+        st = self.state
+        return (tuple(sorted(st.get("reminded") or {})), st.get("nudge_day"),
+                repr(sorted((st.get("behind") or {}).items())))
 
     def run(self):
         self.root.mainloop()
@@ -1270,6 +1454,110 @@ class SettingsDialog:
             return
         self.app.apply_account(cfg, autostart=auto)
         self.close()
+
+    def close(self):
+        try:
+            self.top.destroy()
+        except tk.TclError:
+            pass
+
+
+# --------------------------------------------------------------------------- #
+# "Add to Windows calendar" window
+# --------------------------------------------------------------------------- #
+
+class CalendarDialog:
+    def __init__(self, app: AnimeWidget, path, count):
+        self.app, self.path = app, path
+        px = app.px
+        top = self.top = tk.Toplevel(app.root)
+        top.withdraw()
+        top.title("Anime Widget – calendar")
+        top.configure(bg=BG_DLG)
+        top.resizable(False, False)
+        if app.icon_ico:
+            try:
+                top.iconbitmap(app.icon_ico)
+            except tk.TclError:
+                pass
+        body = tk.Frame(top, bg=BG_DLG)
+        body.pack(padx=px(20), pady=px(18))
+        wrap = px(400)
+
+        def text(t, font=None, fg=None, pady=(0, 0)):
+            tk.Label(body, text=t, font=font or app.f_small, fg=fg or FG_DIM, bg=BG_DLG,
+                     justify="left", anchor="w", wraplength=wrap).pack(fill="x", pady=pady)
+
+        text("Add your anime to the Windows calendar", app.f_head, FG)
+        text(f"Your schedule is saved as a calendar file: {count} episodes for the next "
+             "4 months, each at its airing time. The widget keeps the file up to date.",
+             pady=(px(4), px(10)))
+        text("Outlook (the calendar app in Windows 11)", app.f_badge, FG)
+        text("1. Click “Open the file” below. If Windows asks which app to use, pick Outlook.\n"
+             "    Or, in Outlook: Calendar → Add calendar → Upload from file → choose the file.\n"
+             "2. Pick the calendar to add them to and confirm.", pady=(px(2), px(8)))
+        text("Google Calendar", app.f_badge, FG)
+        text("calendar.google.com → Settings → Import & export → Import → choose the file.",
+             pady=(px(2), px(8)))
+        text("New episodes later? Add the file again: every episode keeps the same ID, so the "
+             "app updates it instead of adding a copy (where the app supports it).",
+             fg=FG_FAINT, pady=(0, px(10)))
+
+        self.var_path = tk.StringVar(master=top, value=path)
+        e = tk.Entry(body, textvariable=self.var_path, font=app.f_small, state="readonly",
+                     readonlybackground=BG_FIELD, fg=FG, relief="flat", bd=0,
+                     highlightthickness=1, highlightbackground=BORDER)
+        e.pack(fill="x", ipady=px(4))
+
+        btns = tk.Frame(body, bg=BG_DLG)
+        btns.pack(fill="x", pady=(px(14), 0))
+
+        def button(label, cmd, primary=False):
+            b = tk.Button(btns, text=label, command=cmd, font=app.f_small,
+                          bg=C_WATCH if primary else BG_FIELD, fg=BTN_FG if primary else FG,
+                          activebackground=BTN_ACTIVE if primary else BG_HOVER,
+                          activeforeground=BTN_FG if primary else FG, relief="flat", bd=0,
+                          padx=px(14), pady=px(5), cursor="hand2")
+            b.pack(side="right", padx=(px(8), 0))
+
+        button("Close", self.close)
+        button("Show in folder", self.show_in_folder)
+        button("Open the file", self.open_file, primary=True)
+
+        top.bind("<Escape>", lambda ev: self.close())
+        top.protocol("WM_DELETE_WINDOW", self.close)
+        top.update_idletasks()
+        try:   # title bar matching the theme (Windows 11)
+            hwnd = user32.GetParent(top.winfo_id()) or top.winfo_id()
+            dark = ctypes.c_int(1 if IS_DARK else 0)
+            ctypes.windll.dwmapi.DwmSetWindowAttribute(wt.HWND(hwnd), 20, ctypes.byref(dark), 4)
+        except Exception:  # noqa: BLE001
+            pass
+        w, h = top.winfo_reqwidth(), top.winfo_reqheight()
+        top.geometry(f"+{(top.winfo_screenwidth() - w) // 2}+{(top.winfo_screenheight() - h) // 3}")
+        top.deiconify()
+        top.attributes("-topmost", True)
+        top.after(300, lambda: top.attributes("-topmost", False) if self.alive() else None)
+        top.focus_force()
+
+    def open_file(self):
+        try:
+            os.startfile(self.path)            # noqa: S606 - the default calendar app
+        except OSError:
+            self.show_in_folder()
+
+    def show_in_folder(self):
+        try:
+            import subprocess
+            subprocess.Popen(["explorer", "/select,", os.path.normpath(self.path)])
+        except OSError:
+            os.startfile(os.path.dirname(self.path))
+
+    def alive(self):
+        try:
+            return bool(self.top.winfo_exists())
+        except tk.TclError:
+            return False
 
     def close(self):
         try:

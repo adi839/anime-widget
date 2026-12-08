@@ -24,12 +24,12 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from xml.sax.saxutils import escape
 
 APP_NAME = "Anime Widget"
 APP_ID = "Anime Widget"                # AppUserModelID = name shown in the notification header
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 
 ANILIST_GQL = "https://graphql.anilist.co"
 MAL_API = "https://api.myanimelist.net/v2"
@@ -60,6 +60,12 @@ DEFAULT_CONFIG = {
     "remind_before_hours": [24],    # reminders before an episode / premiere airs, in hours; [] = off
     "remind_episodes": True,        # reminders for every episode of a Watching anime
     "remind_premieres": True,       # reminders for episode 1 (Watching / Plan to Watch / new seasons)
+    "nudge_unwatched": True,        # "forgot to update your list?" for aired episodes not marked as watched
+    "nudge_after_days": 2,          # ...once the oldest of them has been out this many days
+    "daily_digest": True,           # "Today: ..." notification with the day's schedule
+    "daily_digest_hour": 8,         # ...sent at the first check after this hour
+    "check_updates": True,          # notify when a new version is published on GitHub
+    "view": "list",                 # list | week (the week calendar)
     "sequel_formats": ["TV", "TV_SHORT", "ONA", "MOVIE"],
     "theme": "dark",                # auto | dark | light | amoled | nord | dracula | sakura
     "always_on_top": False,         # True = stays visible above all windows; False = sits on the desktop
@@ -74,6 +80,8 @@ FETCH_LISTS = SEQUEL_SOURCE_LISTS + ("DROPPED",)
 UPCOMING = ("RELEASING", "NOT_YET_RELEASED")
 MAX_SEQUEL_DEPTH = 3
 FAR = 9.0e9            # sort key for "no date"
+WEEK = 7 * 86400
+GITHUB_REPO = "adi839/anime-widget"
 
 # --------------------------------------------------------------------------- #
 # files
@@ -238,8 +246,9 @@ def download(url, path, timeout=20):
 # --------------------------------------------------------------------------- #
 
 _MEDIA_FIELDS = """
-  id idMal type format status episodes siteUrl bannerImage
+  id idMal type format status episodes duration siteUrl bannerImage
   title { romaji english native }
+  externalLinks { site url type }
   startDate { year month day }
   nextAiringEpisode { episode airingAt }
   coverImage { medium }
@@ -402,6 +411,18 @@ def validate_account(cfg):
 # snapshot = everything the widget shows + everything notifications track
 # --------------------------------------------------------------------------- #
 
+def _streams(m):
+    """Official streaming sites from AniList (Crunchyroll, Netflix, ...): [{site, url}]."""
+    out, seen = [], set()
+    for link in m.get("externalLinks") or []:
+        site, url = (link or {}).get("site"), (link or {}).get("url")
+        if (link.get("type") == "STREAMING" and site and url and url.startswith("https://")
+                and site.lower() not in seen):
+            seen.add(site.lower())
+            out.append({"site": site, "url": url})
+    return out[:5]
+
+
 def norm_media(m):
     nae = m.get("nextAiringEpisode")
     return {
@@ -410,6 +431,8 @@ def norm_media(m):
         "format": m.get("format"),
         "status": m.get("status"),
         "episodes": m.get("episodes"),
+        "duration": m.get("duration"),
+        "streams": _streams(m),
         "siteUrl": m.get("siteUrl") or f"https://anilist.co/anime/{m['id']}",
         "title": m.get("title") or {},
         "start": m.get("startDate") or {},
@@ -614,6 +637,7 @@ def _make_item(m, kind, progress, parent_title, cfg, now):
         "sub": " · ".join(parts), "badge": badge,
         "parent": pick_title(parent_title, lang) if parent_title else None,
         "sort": sort,
+        "streams": m.get("streams") or [],
     }
 
 
@@ -634,6 +658,59 @@ def display_items(snapshot, cfg, now=None):
                 items.append(_make_item(m, "SEQUEL", 0, s.get("parent_title"), cfg, now))
     items.sort(key=lambda it: (it["sort"], it["title"].lower()))
     return items
+
+
+def schedule(snapshot, cfg, t0, t1, past=True, per_show=60):
+    """Episodes airing in [t0, t1): the known next episode, the ones after it (estimated from
+    the weekly schedule, up to the last episode) and, with past=True, the one before it.
+    Premieres with only a date are included for the day. Same anime as the widget shows."""
+    out = []
+    if not snapshot:
+        return out
+    tracked, seen = [], set()
+    for e in snapshot.get("entries") or []:
+        seen.add(e["media"]["id"])
+        tracked.append((e["media"], e["list"], None))
+    if cfg.get("show_sequels", True):
+        for s in snapshot.get("sequels") or []:
+            m = s["media"]
+            if m["id"] not in seen and m.get("status") in UPCOMING:
+                tracked.append((m, "SEQUEL", s.get("parent_title")))
+    for m, kind, ptitle in tracked:
+        nxt, eps = m.get("next"), m.get("episodes")
+        if nxt:
+            for k in range(-1 if past else 0, per_show):
+                ep, ts = nxt["episode"] + k, nxt["airingAt"] + k * WEEK
+                if eps and ep > eps or ts >= t1:
+                    break
+                if ep >= 1 and ts >= t0:
+                    out.append({"ts": ts, "exact": True, "estimated": k != 0, "ep": ep,
+                                "media": m, "kind": kind, "parent_title": ptitle})
+        elif m.get("status") == "NOT_YET_RELEASED":
+            ts, exact = start_ts(m.get("start"))
+            if ts and exact and t0 - 86400 < ts < t1:
+                out.append({"ts": ts, "exact": False, "estimated": False, "ep": 1,
+                            "media": m, "kind": kind, "parent_title": ptitle})
+    out.sort(key=lambda x: (x["ts"], pick_title(x["media"].get("title")).lower()))
+    return out
+
+
+def episode_label(x):
+    """'Ep 10/12', 'Premiere · Ep 1', 'New season · Ep 1' or 'Movie' for a schedule entry."""
+    m, ep = x["media"], x["ep"]
+    if m.get("format") == "MOVIE":
+        return "Movie"
+    if ep == 1:
+        return "New season · Ep 1" if x["kind"] == "SEQUEL" else "Premiere · Ep 1"
+    eps = m.get("episodes")
+    return f"Ep {ep}" + (f"/{eps}" if eps else "")
+
+
+def day_bounds(now, offset=0):
+    """Local midnight of today + offset days, and of the day after (DST-safe)."""
+    d = datetime.fromtimestamp(now).date() + timedelta(days=offset)
+    start = datetime(d.year, d.month, d.day)
+    return start.timestamp(), (start + timedelta(days=1)).timestamp()
 
 
 def soonest_airing(snapshot, now=None):
@@ -665,9 +742,11 @@ def compute_events(snapshot, state, cfg, now=None):
     events = []
 
     def ev(kind, m, title, body):
+        streams = m.get("streams") or []
         events.append({"kind": kind, "media_id": m["id"], "title": title, "body": body,
                        "url": media_url(m, platform), "cover": m.get("cover"),
-                       "banner": m.get("banner")})
+                       "banner": m.get("banner"),
+                       "watch": streams[0] if streams and kind != "sequel" else None})
 
     tracked = [(e["media"], e["list"], None) for e in snapshot.get("entries") or []]
     tracked += [(s["media"], "SEQUEL", s.get("parent_title")) for s in snapshot.get("sequels") or []]
@@ -717,7 +796,137 @@ def compute_events(snapshot, state, cfg, now=None):
             ev("sequel", m, f"New season announced: {name}", f"Sequel to {parent}. {when}")
     state["known_sequels"] = sorted(known)
     _compute_reminders(snapshot, state, cfg, now, init, ev, {e["media_id"] for e in events})
+    _compute_nudges(snapshot, state, cfg, now, init, events)
+    _compute_digest(snapshot, state, cfg, now, init, events)
     return events
+
+
+def _compute_digest(snapshot, state, cfg, now, init, events):
+    """Once a day (first check after daily_digest_hour): what airs for the rest of today."""
+    if not (init and cfg.get("daily_digest", True)) or events:
+        return
+    try:
+        hour = min(max(int(cfg.get("daily_digest_hour", 8)), 0), 23)
+    except (TypeError, ValueError):
+        hour = 8
+    local = datetime.fromtimestamp(now)
+    today = local.strftime("%Y-%m-%d")
+    if local.hour < hour or state.get("digest_day") == today:
+        return
+    state["digest_day"] = today
+    _, end = day_bounds(now)
+    todays = schedule(snapshot, cfg, now, end, past=False)
+    if not todays:
+        return
+    lang = cfg.get("title_language", "romaji")
+    lines = []
+    for x in todays[:4]:
+        when = datetime.fromtimestamp(x["ts"]).strftime("%H:%M") if x["exact"] else "Today"
+        lines.append(f"{when} · {pick_title(x['media'].get('title'), lang)} – {episode_label(x)}")
+    if len(todays) > 4:
+        lines.append(f"…and {len(todays) - 4} more")
+    first = todays[0]["media"]
+    events.append({"kind": "digest", "media_id": first["id"] if len(todays) == 1 else 0,
+                   "title": f"Today: {len(todays)} anime airing" if len(todays) > 1 else "Today: 1 anime airing",
+                   "body": "\n".join(lines),
+                   "url": (snapshot.get("user") or {}).get("url"),
+                   "cover": first.get("cover") if len(todays) == 1 else None, "banner": None,
+                   "button": "Open my list"})
+
+
+def _version_tuple(v):
+    nums = []
+    for part in str(v).lstrip("vV").split("."):
+        digits = "".join(ch for ch in part if ch.isdigit())
+        nums.append(int(digits) if digits else 0)
+    return tuple(nums + [0] * (3 - len(nums)))
+
+
+def check_latest_release(timeout=15):
+    """(tag, page_url) of the latest GitHub release if it's newer than this version, else None."""
+    req = urllib.request.Request(f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest",
+                                 headers={"User-Agent": USER_AGENT,
+                                          "Accept": "application/vnd.github+json"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        data = json.loads(r.read().decode("utf-8"))
+    tag, url = data.get("tag_name"), data.get("html_url")
+    if tag and url and url.startswith("https://github.com/") and \
+            _version_tuple(tag) > _version_tuple(VERSION):
+        return tag, url
+    return None
+
+
+def _first_unwatched_ts(m, progress, now, rec):
+    """When the oldest episode you haven't marked as watched aired (estimated)."""
+    nxt = m.get("next")
+    if nxt:     # weekly show: count back from the next airing time
+        est = nxt["airingAt"] - (nxt["episode"] - progress - 1) * WEEK
+        if est <= now:
+            return est
+    if rec and rec.get("progress") == progress and isinstance(rec.get("since"), (int, float)):
+        return rec["since"]
+    return now  # no schedule (finished / released at once / on a break): from when we first saw it
+
+
+def _compute_nudges(snapshot, state, cfg, now, init, events):
+    """"Forgot to update your list?": Watching anime with episodes that have been out for a
+    while but aren't marked as watched. Sent at most once a day, as one notification; a show
+    comes up again only after a new episode airs or its progress changes."""
+    old = state.get("behind") if isinstance(state.get("behind"), dict) else {}
+    aired = state.get("aired") or {}
+    try:
+        min_age = max(float(cfg.get("nudge_after_days", 2)), 0) * 86400
+    except (TypeError, ValueError):
+        min_age = 2 * 86400
+    current, due = {}, []
+    for e in snapshot.get("entries") or []:
+        if e["list"] not in ("CURRENT", "REPEATING"):
+            continue
+        m = e["media"]
+        key = str(m["id"])
+        p = e.get("progress") or 0
+        a = aired_count(m, now, aired.get(key))
+        if a <= p:
+            continue
+        rec = old.get(key)
+        rec = dict(rec) if isinstance(rec, dict) and rec.get("progress") == p else {"progress": p, "nudged": 0}
+        rec["since"] = _first_unwatched_ts(m, p, now, old.get(key))
+        current[key] = rec
+        nxt = m.get("next")
+        fresh = nxt and 0 <= now - (nxt["airingAt"] - WEEK) < 12 * 3600   # an episode just came out
+        if now - rec["since"] >= min_age and a > rec.get("nudged", 0) and not fresh:
+            due.append((m, p, a, rec))
+    state["behind"] = current
+    if not (init and due and cfg.get("nudge_unwatched", True)) or events:
+        return      # (other notifications in this round: try again on the next check)
+    today = datetime.fromtimestamp(now).strftime("%Y-%m-%d")
+    if state.get("nudge_day") == today:
+        return
+    state["nudge_day"] = today
+    for _, _, a, rec in due:
+        rec["nudged"] = a
+    lang = cfg.get("title_language", "romaji")
+    platform = cfg.get("platform")
+    site = "AniList" if platform == "anilist" else "MAL"
+    if len(due) == 1:
+        m, p, a, _ = due[0]
+        eps = m.get("episodes")
+        tot = f"/{eps}" if eps else ""
+        what = f"Episode {a}{tot} is" if a - p == 1 else f"Episodes {p + 1}–{a}{tot} are"
+        events.append({"kind": "nudge", "media_id": m["id"],
+                       "title": f"Not marked as watched: {pick_title(m.get('title'), lang)}",
+                       "body": f"{what} out. Seen already? Update your {site} list.",
+                       "url": media_url(m, platform), "cover": m.get("cover"), "banner": None,
+                       "button": f"Update on {site}"})
+    else:
+        lines = [f"{pick_title(m.get('title'), lang)}: +{a - p}" for m, p, a, _ in due[:4]]
+        if len(due) > 4:
+            lines.append(f"…and {len(due) - 4} more")
+        events.append({"kind": "nudge", "media_id": 0,
+                       "title": f"{len(due)} anime with unwatched episodes",
+                       "body": "\n".join(lines) + f"\nForgot to update your {site} list?",
+                       "url": (snapshot.get("user") or {}).get("url"), "cover": None,
+                       "banner": None, "button": "Open my list"})
 
 
 def remind_leads(cfg):
@@ -820,6 +1029,104 @@ def prune_state(snapshot, state):
 
 
 # --------------------------------------------------------------------------- #
+# calendar file (.ics) for Outlook / Google Calendar
+# --------------------------------------------------------------------------- #
+
+CALENDAR_PATH = os.path.join(DATA_DIR, "anime_calendar.ics")
+_KIND_TEXT = {"CURRENT": "In your Watching list", "REPEATING": "In your Watching list (rewatch)",
+              "PLANNING": "In your Plan to Watch list"}
+
+
+def _ics_text(s):
+    return (str(s).replace("\\", "\\\\").replace(";", "\\;").replace(",", "\\,")
+            .replace("\r\n", "\n").replace("\n", "\\n"))
+
+
+def _ics_fold(line):
+    """Lines longer than 75 bytes are folded (RFC 5545), without splitting a character."""
+    if len(line.encode("utf-8")) <= 75:
+        return line
+    parts, cur, limit = [], b"", 75
+    for ch in line:
+        b = ch.encode("utf-8")
+        if len(cur) + len(b) > limit:
+            parts.append(cur.decode("utf-8"))
+            cur, limit = b"", 74
+        cur += b
+    parts.append(cur.decode("utf-8"))
+    return "\r\n ".join(parts)
+
+
+def build_ics(snapshot, cfg, now=None, days=120):
+    """An iCalendar file with the episodes of the next `days` days (and the last week).
+    Every episode keeps the same UID, so adding the file again updates instead of duplicating
+    (in apps that support it)."""
+    now = time.time() if now is None else now
+    lang, platform = cfg.get("title_language", "romaji"), cfg.get("platform")
+    site = "AniList" if platform == "anilist" else "MyAnimeList"
+    items = schedule(snapshot, cfg, day_bounds(now, -7)[0], now + days * 86400, past=True, per_show=30)
+
+    def utc(ts):
+        return datetime.fromtimestamp(ts, timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+
+    stamp = utc(now)
+    lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Anime Widget//EN", "CALSCALE:GREGORIAN",
+             "METHOD:PUBLISH", "X-WR-CALNAME:Anime",
+             "X-WR-CALDESC:Upcoming episodes from your anime list (Anime Widget)"]
+    for x in items:
+        m = x["media"]
+        name = pick_title(m.get("title"), lang)
+        label = episode_label(x)
+        summary = f"{name} (movie)" if label == "Movie" else f"{name} – {label}"
+        url = media_url(m, platform)
+        if x["kind"] == "SEQUEL":
+            desc = [f"New season (sequel to {pick_title(x.get('parent_title'), lang)})"]
+        else:
+            desc = [_KIND_TEXT.get(x["kind"], "In your list")]
+        if x["estimated"]:
+            desc.append("Time estimated from the weekly schedule; it may change.")
+        desc.append(f"{site}: {url}")
+        desc += [f"Watch on {s['site']}: {s['url']}" for s in m.get("streams") or []]
+        desc.append("Added by Anime Widget")
+        lines += ["BEGIN:VEVENT", f"UID:anime-{m['id']}-ep{x['ep']}@anime-widget", f"DTSTAMP:{stamp}"]
+        if x["exact"]:
+            try:
+                minutes = min(max(int(m.get("duration") or 24), 5), 240)
+            except (TypeError, ValueError):
+                minutes = 24
+            lines += [f"DTSTART:{utc(x['ts'])}", f"DTEND:{utc(x['ts'] + minutes * 60)}"]
+        else:   # only the date is known: an all-day event
+            d = datetime.fromtimestamp(x["ts"]).date()
+            lines += [f"DTSTART;VALUE=DATE:{d:%Y%m%d}",
+                      f"DTEND;VALUE=DATE:{d + timedelta(days=1):%Y%m%d}"]
+        lines += [f"SUMMARY:{_ics_text(summary)}", f"DESCRIPTION:{_ics_text(chr(10).join(desc))}",
+                  f"URL:{url}", "CATEGORIES:Anime", "TRANSP:TRANSPARENT", "END:VEVENT"]
+    lines.append("END:VCALENDAR")
+    return "\r\n".join(_ics_fold(line) for line in lines) + "\r\n", len(items)
+
+
+def write_ics(snapshot, cfg, now=None, path=None):
+    """Write the calendar file (only if something other than the timestamp changed)."""
+    path = path or CALENDAR_PATH
+    text, count = build_ics(snapshot, cfg, now)
+
+    def body(t):
+        return [ln for ln in (t or "").splitlines() if not ln.startswith("DTSTAMP:")]
+
+    try:
+        with open(path, "r", encoding="utf-8", newline="") as f:
+            old = f.read()
+    except OSError:
+        old = None
+    if body(old) != body(text):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path + ".tmp", "w", encoding="utf-8", newline="") as f:
+            f.write(text)
+        os.replace(path + ".tmp", path)
+    return path, count
+
+
+# --------------------------------------------------------------------------- #
 # local images (covers / banners)
 # --------------------------------------------------------------------------- #
 
@@ -859,24 +1166,30 @@ def _x(s):
     return escape(str(s), {'"': "&quot;"})
 
 
-def toast_xml(title, body, url=None, logo=None, hero=None, button="Open"):
+def toast_xml(title, body, url=None, logo=None, hero=None, button="Open", watch=None):
     launch = f' activationType="protocol" launch="{_x(url)}"' if url else ""
     imgs = ""
     if hero:
         imgs += f'<image placement="hero" src="{_x(pathlib.Path(hero).as_uri())}"/>'
     if logo:
         imgs += f'<image placement="appLogoOverride" src="{_x(pathlib.Path(logo).as_uri())}"/>'
-    actions = ""
+    buttons = []
+    if watch and watch.get("url"):
+        buttons.append((f"Watch on {watch.get('site') or 'web'}", watch["url"]))
     if url:
-        actions = (f'<actions><action content="{_x(button)}" activationType="protocol" '
-                   f'arguments="{_x(url)}"/></actions>')
+        buttons.append((button, url))
+    actions = ""
+    if buttons:
+        actions = "<actions>" + "".join(
+            f'<action content="{_x(label)}" activationType="protocol" arguments="{_x(link)}"/>'
+            for label, link in buttons) + "</actions>"
     return (f'<toast{launch}><visual><binding template="ToastGeneric">'
             f'<text>{_x(title)}</text><text>{_x(body)}</text>{imgs}</binding></visual>'
             f'{actions}<audio src="ms-winsoundevent:Notification.Default"/></toast>')
 
 
-def show_toast(title, body, url=None, logo=None, hero=None, button="Open"):
-    xml = toast_xml(title, body, url, logo, hero, button)
+def show_toast(title, body, url=None, logo=None, hero=None, button="Open", watch=None):
+    xml = toast_xml(title, body, url, logo, hero, button, watch)
     script = (
         "$ErrorActionPreference = 'Stop'\n"
         "[void][Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime]\n"
@@ -907,7 +1220,8 @@ def send_events(events, profile_url=None, button="Open"):
         try:
             logo = ensure_image(e["media_id"], e.get("cover"))
             hero = ensure_image(e["media_id"], e.get("banner"), "_banner")
-            show_toast(e["title"], e["body"], e.get("url"), logo, hero, button)
+            show_toast(e["title"], e["body"], e.get("url"), logo, hero, e.get("button") or button,
+                       e.get("watch"))
             log.info("notification: %s – %s", e["title"], e["body"])
         except Exception:  # noqa: BLE001
             log.exception("notification failed")

@@ -13,10 +13,17 @@ episodes, each with a countdown. It also sends **native Windows notifications** 
   Watch, Completed, On-Hold), following chains like S1 → S2 → S3;
 - **the premiere of that new season**;
 - **reminders before** an episode or premiere airs (1 day before by default; 3 hours,
-  1 hour or 15 minutes are also available).
+  1 hour or 15 minutes are also available);
+- **"forgot to update your list?"**: episodes that have been out for a couple of days but
+  aren't marked as watched on MAL;
+- **today's schedule** every morning.
 
 If your PC was off when something happened, you get the notification as soon as you turn
 it on.
+
+It also has a **week calendar** view, can add every episode to your **Windows calendar**
+(Outlook) or Google Calendar, and links each anime to where you can **watch** it
+(Crunchyroll, Netflix, …).
 
 You don't need a developer account, an API key or a password. Your MAL username is
 enough, as long as your list is public (the MAL default).
@@ -85,12 +92,15 @@ should be listed as Enabled. You can also disable it from there.
 
 ## Usage
 
-- **Click an anime** to open its page on MyAnimeList.
+- **Click an anime** to open its page on MyAnimeList. **Right-click it** for
+  **▶ Watch on Crunchyroll / Netflix / …** (official streaming links from AniList).
+- **Calendar button** in the header (next to refresh): switches between the list and the
+  week calendar.
 - **Drag the header** (the "Anime" area) to move the widget. Its position is saved.
   Right-click → "Reset position" puts it back in the bottom-left corner.
-- **Right-click anywhere** for the menu: Refresh now, Theme, Always on top, Start with
-  Windows, Notifications on/off, Reminders, Account settings, Send a test notification,
-  Exit.
+- **Right-click anywhere** for the menu: Refresh now, Theme, Week calendar, Always on top,
+  Start with Windows, Notifications on/off, Reminders, Add to Windows calendar, Account
+  settings, Send a test notification, Exit.
 - **Two display modes:**
   - *default*: the widget sits **on the desktop, below all windows**. Press `Win + D` to
     see it;
@@ -114,6 +124,16 @@ can check several at once:
 - **Premieres and new seasons**: episode 1 of anime in Watching / Plan to Watch and of
   new seasons that aren't in your list yet. Movies that only have a release date get a
   *"Releases tomorrow"* reminder the day before.
+- **Episodes not marked as watched (forgot to update MAL?)**: when an anime in Watching
+  has episodes that have been out for 2+ days but aren't marked as watched, you get
+  *"Not marked as watched: Ao no Hako Season 2 – Episodes 8–9/12 are out. Seen already?
+  Update your MAL list."* The **Update on MAL** button opens the anime's page. Several
+  anime are grouped into one notification. It comes at most once a day, and the same anime
+  comes up again only after a new episode airs (or after you update it and are still
+  behind).
+- **Today's schedule every morning**: at the first check after 8:00, *"Today: 2 anime
+  airing – 09:30 · Ao no Hako Season 2 – Ep 10/12 …"*. Nothing is sent on days when
+  nothing airs.
 
 **When the PC was off.** The widget remembers what it has already told you, so nothing is
 lost while the PC is off or asleep:
@@ -128,6 +148,36 @@ lost while the PC is off or asleep:
 
 Right after Windows starts, the widget waits a minute and fetches fresh data before sending
 these, so the episode numbers and times are up to date.
+
+## Week calendar
+
+<img src="docs/week.png" alt="Week calendar view" width="340" align="right">
+
+Click the **calendar button** in the header (or right-click → **Week calendar**) to see
+the next 7 days: every day with the anime that air that day, the time and the episode.
+Episodes that already aired today get a ✓. Click the same button again to go back to the
+list. Your choice is remembered.
+
+## Windows calendar (Outlook) and Google Calendar
+
+Right-click → **Add to Windows calendar…**. The widget keeps a calendar file
+(`anime_calendar.ics`) with every episode of the next 4 months at its airing time (future
+episodes are estimated from the weekly schedule):
+
+- **Outlook** (the calendar app in Windows 11): click **Open the file**, or in Outlook go
+  to Calendar → Add calendar → **Upload from file** and choose it;
+- **Google Calendar**: Settings → Import & export → **Import**.
+
+To add new episodes later, add the file again: every episode keeps the same ID, so apps
+that support it update it instead of adding a copy. The calendar next to the taskbar clock
+doesn't accept events from other apps, so use Outlook or Google Calendar.
+
+## Updates
+
+Once a day the widget checks this repository's latest release (a single request to the
+GitHub API, nothing about you is sent). When there's a newer version you get a
+notification and an **⬆ Update available** item at the top of the right-click menu. Turn
+it off with `"check_updates": false`.
 
 ## Themes
 
@@ -175,11 +225,18 @@ widget applies the changes on its own.
 | `remind_before_hours` | `[24]` | reminder times in hours before airing, e.g. `[24, 1]`; any value works (`0.5` = 30 min); `[]` = no reminders |
 | `remind_episodes` | `true` | reminders for every episode of a Watching anime |
 | `remind_premieres` | `true` | reminders for episode 1 and new seasons |
+| `nudge_unwatched` | `true` | "forgot to update your list?" for aired episodes not marked as watched |
+| `nudge_after_days` | `2` | how many days an episode has to be out before that reminder |
+| `daily_digest` | `true` | "Today: …" notification with the day's schedule |
+| `daily_digest_hour` | `8` | it's sent at the first check after this hour (0–23) |
+| `view` | `"list"` | `"list"` or `"week"` (the week calendar) |
+| `check_updates` | `true` | notify when a new version is released on GitHub |
 | `sequel_formats` | `["TV","TV_SHORT","ONA","MOVIE"]` | which kinds of sequels count (you can add `"OVA"`, `"SPECIAL"`) |
 | `mal_client_id` | `""` | only if your MAL list is private (see below) |
 
 Data lives in `%APPDATA%\AnimeWidget`: `config.json`, `state.json` (what you've already
-been notified about), `covers\`, and `widget.log` for troubleshooting.
+been notified about), `anime_calendar.ics` (the calendar file), `covers\`, and
+`widget.log` for troubleshooting.
 
 ### If your MAL list is private
 
