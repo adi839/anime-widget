@@ -29,7 +29,7 @@ from xml.sax.saxutils import escape
 
 APP_NAME = "Anime Widget"
 APP_ID = "Anime Widget"                # AppUserModelID = name shown in the notification header
-VERSION = "1.2.1"
+VERSION = "1.3.0"
 
 ANILIST_GQL = "https://graphql.anilist.co"
 MAL_API = "https://api.myanimelist.net/v2"
@@ -52,7 +52,11 @@ DEFAULT_CONFIG = {
     "title_language": "romaji",     # romaji | english | native
     "max_items": 6,                 # how many rows the widget shows
     "show_covers": True,
-    "show_sequels": True,           # also show announced seasons that aren't in your list yet
+    "show_watching": True,          # filter: show anime from Watching
+    "show_planning": True,          # filter: show anime from Plan to Watch
+    "show_sequels": True,           # filter: show announced seasons that aren't in your list yet
+    "show_available": True,         # also show what you can watch now: Watching anime that finished
+                                    # airing with episodes left, and their next season if it's out
     "notifications": True,
     "notify_every_episode": True,   # notify on every new episode of a Watching anime
     "notify_premieres": True,       # notify on episode 1 (Watching / Plan to Watch / new season)
@@ -641,21 +645,67 @@ def _make_item(m, kind, progress, parent_title, cfg, now):
     }
 
 
+def list_shown(cfg, status):
+    """The Watching / Plan to Watch filter."""
+    if status in ("CURRENT", "REPEATING"):
+        return cfg.get("show_watching", True)
+    if status == "PLANNING":
+        return cfg.get("show_planning", True)
+    return True
+
+
+def _available_item(m, kind, progress, parent_title, cfg, now):
+    """Something you can watch right now: a finished Watching anime with episodes left, or
+    the next season of a Watching anime that has already aired."""
+    lang = cfg.get("title_language", "romaji")
+    eps = m.get("episodes")
+    if kind == "SEQUEL":
+        sub = "New season · already out" + (f" · {eps} eps" if eps else "")
+        badge, order = None, 1
+    else:
+        aired = aired_count(m, now)
+        sub = f"Finished airing · watched {progress or 0}/{eps or aired}"
+        badge, order = f"+{aired - (progress or 0)} new", 0
+    return {
+        "id": m["id"], "kind": kind,
+        "title": pick_title(m.get("title"), lang),
+        "url": media_url(m, cfg.get("platform")),
+        "cover": m.get("cover"),
+        "countdown": "out", "urgency": "aired",
+        "sub": sub, "badge": badge,
+        "parent": pick_title(parent_title, lang) if parent_title else None,
+        "sort": -2.0 + order,          # first: it's available now
+        "streams": m.get("streams") or [],
+    }
+
+
 def display_items(snapshot, cfg, now=None):
     now = time.time() if now is None else now
     if not snapshot:
         return []
-    items, list_ids = [], set()
+    items, list_ids, watching = [], set(), set()
+    available = cfg.get("show_available", True)
     for e in snapshot.get("entries") or []:
         m = e["media"]
         list_ids.add(m["id"])
+        if e["list"] in ("CURRENT", "REPEATING"):
+            watching.add(m["id"])
+        if not list_shown(cfg, e["list"]):
+            continue
         if m.get("status") in UPCOMING or m.get("next"):
             items.append(_make_item(m, e["list"], e.get("progress"), None, cfg, now))
+        elif (available and e["list"] in ("CURRENT", "REPEATING")
+              and aired_count(m, now) > (e.get("progress") or 0)):
+            items.append(_available_item(m, e["list"], e.get("progress"), None, cfg, now))
     if cfg.get("show_sequels", True):
         for s in snapshot.get("sequels") or []:
             m = s["media"]
-            if m["id"] not in list_ids and m.get("status") in UPCOMING:
+            if m["id"] in list_ids:
+                continue
+            if m.get("status") in UPCOMING:
                 items.append(_make_item(m, "SEQUEL", 0, s.get("parent_title"), cfg, now))
+            elif available and m.get("status") == "FINISHED" and s.get("parent_id") in watching:
+                items.append(_available_item(m, "SEQUEL", 0, s.get("parent_title"), cfg, now))
     items.sort(key=lambda it: (it["sort"], it["title"].lower()))
     return items
 
@@ -670,7 +720,8 @@ def schedule(snapshot, cfg, t0, t1, past=True, per_show=60):
     tracked, seen = [], set()
     for e in snapshot.get("entries") or []:
         seen.add(e["media"]["id"])
-        tracked.append((e["media"], e["list"], None))
+        if list_shown(cfg, e["list"]):
+            tracked.append((e["media"], e["list"], None))
     if cfg.get("show_sequels", True):
         for s in snapshot.get("sequels") or []:
             m = s["media"]
@@ -1178,7 +1229,9 @@ def ensure_image(media_id, url, suffix=""):
 
 
 def download_covers(snapshot, cfg):
-    for it in display_items(snapshot, cfg)[: max(int(cfg.get("max_items", 6)), 1) + 4]:
+    # ignore the filters, so covers are ready when a filter is turned back on
+    everything = dict(cfg, show_watching=True, show_planning=True, show_sequels=True)
+    for it in display_items(snapshot, everything)[: max(int(cfg.get("max_items", 6)), 1) + 8]:
         ensure_image(it["id"], it["cover"])
 
 

@@ -109,8 +109,16 @@ should be listed as Enabled. You can also disable it from there.
 - The colored bar on the left of each row shows where the anime comes from: Watching,
   Plan to Watch, or a newly announced season that isn't in your list yet. The legend at the
   bottom of the widget shows each color (in the default Dark theme: blue, gray, orange).
+- **Filter:** click **Watching**, **Plan** or **New season** in that legend to hide or show
+  that category (a hidden one is crossed out). The same options are in right-click →
+  **Show (filter)**. The filter applies to the list, the week calendar, today's schedule and
+  the calendar file; notifications and reminders keep working for everything.
 - **"+3 new"** on the right of a row means 3 episodes have aired that you haven't marked as
   watched on MAL yet.
+- **What you can watch now** comes first, marked **out**: anime in Watching that finished
+  airing but you haven't finished (*"Finished airing · watched 10/12"*), and the next season
+  of an anime you're watching if it has already aired and isn't in your list
+  (*"New season · already out"*). Turn it off with `"show_available": false`.
 
 ## Reminders
 
@@ -164,10 +172,16 @@ Right-click → **Add to Windows calendar…**. The widget keeps a calendar file
 **`Documents\Anime Widget\anime_calendar.ics`**, with every episode of the next 4 months at
 its airing time (future episodes are estimated from the weekly schedule):
 
-- **Outlook** (the calendar app in Windows 11): click **Open the file**, or in Outlook go
-  to Calendar → Add calendar → **Upload from file** → Documents → Anime Widget →
-  `anime_calendar.ics`;
-- **Google Calendar**: Settings → Import & export → **Import** → the same file.
+**Outlook** (the calendar app in Windows 11), 3 steps; the window has a button for each:
+
+1. **Open Outlook** and click the **Calendar** icon in the bar on the left.
+2. Click **Add calendar** (on the left, under the small month), then **Upload from file**.
+3. Click **Copy file path** in the widget's window. In Outlook click **Browse**, paste with
+   `Ctrl + V` into the **File name** box, press Enter, pick your calendar and click
+   **Import**.
+
+**Google Calendar**: calendar.google.com → Settings → Import & export → **Import** → the
+same file.
 
 To add new episodes later, add the file again: every episode keeps the same ID, so apps
 that support it update it instead of adding a copy. The calendar next to the taskbar clock
@@ -219,7 +233,10 @@ widget applies the changes on its own.
 | `opacity` | `0.92` | transparency (0.3 – 1.0) |
 | `width` | `340` | width in pixels (at 100% display scaling) |
 | `show_covers` | `true` | the small cover images |
-| `show_sequels` | `true` | also show new seasons that aren't in your list yet |
+| `show_watching` | `true` | filter: show anime from Watching |
+| `show_planning` | `true` | filter: show anime from Plan to Watch |
+| `show_sequels` | `true` | filter: show new seasons that aren't in your list yet |
+| `show_available` | `true` | also show what's out now: finished Watching anime with episodes left, and their next season if it already aired |
 | `notify_every_episode` | `true` | notify on every new episode of a Watching anime |
 | `notify_premieres` | `true` | notify on episode 1 |
 | `notify_sequels` | `true` | notify when a new season is announced |

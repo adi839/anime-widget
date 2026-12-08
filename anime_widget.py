@@ -116,6 +116,8 @@ THEME_CHOICES = [("auto", "Auto (follow Windows)"), ("dark", "Dark"), ("light", 
                  ("amoled", "AMOLED black"), ("sakura", "Sakura"), ("neon", "Neon Tokyo"),
                  ("matcha", "Matcha"), ("sunset", "Sunset"), ("ocean", "Ocean"),
                  ("lavender", "Lavender"), ("nord", "Nord"), ("dracula", "Dracula")]
+FILTERS = [("show_watching", "Watching", "Watching"), ("show_planning", "Plan", "Plan to Watch"),
+           ("show_sequels", "New season", "New seasons (not in my list)")]   # key, legend, menu
 REMIND_CHOICES = [(24, "1 day before"), (3, "3 hours before"), (1, "1 hour before"),
                   (0.25, "15 minutes before")]
 
@@ -547,12 +549,21 @@ class AnimeWidget:
         self.lbl_status.pack(side="left", fill="x", expand=True)
         self.legend = tk.Frame(foot, bg=BG)
         self.legend.pack(side="right")
-        for color, text in ((C_WATCH, "Watching"), (C_PLAN, "Plan"), (C_SEQ, "New season")):
-            s = px(6)
-            c = tk.Canvas(self.legend, width=s, height=s, bg=BG, highlightthickness=0)
-            c.create_oval(0, 0, s - 1, s - 1, fill=color, outline="")
+        # the legend is also the filter: click a category to hide / show it
+        self.f_tiny_off = tkfont.Font(root=self.root, font=self.f_tiny, overstrike=1)
+        colors = {"show_watching": C_WATCH, "show_planning": C_PLAN, "show_sequels": C_SEQ}
+        for key, text, _ in FILTERS:
+            color = colors[key]
+            on = bool(self.cfg.get(key, True))
+            s = px(7)
+            c = tk.Canvas(self.legend, width=s, height=s, bg=BG, highlightthickness=0, cursor="hand2")
+            c.create_oval(1, 1, s - 2, s - 2, fill=color if on else BG, outline=color)
             c.pack(side="left", padx=(px(7), px(3)))
-            tk.Label(self.legend, text=text, font=self.f_tiny, fg=FG_FAINT, bg=BG).pack(side="left")
+            lbl = tk.Label(self.legend, text=text, font=self.f_tiny if on else self.f_tiny_off,
+                           fg=FG_DIM if on else FG_FAINT, bg=BG, cursor="hand2")
+            lbl.pack(side="left")
+            for w in (c, lbl):
+                w.bind("<ButtonRelease-1>", lambda e, k=key: self.toggle_filter(k))
         self._bind_context(self.frame)
 
     def _rebuild_ui(self):
@@ -563,6 +574,11 @@ class AnimeWidget:
         self.row_key = None
         self._geo = None
         self.render(force=True)
+
+    def toggle_filter(self, key):
+        self.cfg[key] = not self.cfg.get(key, True)
+        self._save_cfg()
+        self._rebuild_ui()
 
     def set_theme(self, name):
         self.cfg["theme"] = name
@@ -839,7 +855,11 @@ class AnimeWidget:
             elif mode == "error":
                 self._message_row(str(self.last_error), C_ERR)
             elif mode == "empty":
-                self._message_row("Nothing scheduled in Watching / Plan to Watch.")
+                if all(self.cfg.get(k, True) for k, _, _ in FILTERS):
+                    self._message_row("Nothing scheduled in Watching / Plan to Watch.")
+                else:
+                    self._message_row("Nothing to show with this filter. Click Watching / Plan / "
+                                      "New season at the bottom to show them again.")
             elif mode == "week":
                 self._build_week(week, now)
             else:
@@ -949,6 +969,13 @@ class AnimeWidget:
         m.add_cascade(label="Theme", menu=themes)
         self._var_week = tk.BooleanVar(master=self.root, value=self.cfg.get("view") == "week")
         m.add_checkbutton(label="Week calendar", variable=self._var_week, command=self.toggle_view)
+        show = tk.Menu(m, tearoff=0)
+        self._var_filters = {}
+        for key, _, label in FILTERS:
+            var = tk.BooleanVar(master=self.root, value=bool(self.cfg.get(key, True)))
+            self._var_filters[key] = var
+            show.add_checkbutton(label=label, variable=var, command=lambda k=key: self.toggle_filter(k))
+        m.add_cascade(label="Show (filter)", menu=show)
         self._var_top = tk.BooleanVar(master=self.root, value=self._on_top())
         m.add_checkbutton(label="Always on top", variable=self._var_top,
                           command=lambda: self.set_always_on_top(self._var_top.get()))
@@ -1265,7 +1292,8 @@ class AnimeWidget:
         self._apply_topmost()
         self._update_view_button()
         self.photos.clear()
-        if old.get("theme") != self.cfg.get("theme") or old.get("width") != self.cfg.get("width"):
+        if (old.get("theme") != self.cfg.get("theme") or old.get("width") != self.cfg.get("width")
+                or any(old.get(k, True) != self.cfg.get(k, True) for k, _, _ in FILTERS)):
             self._theme = apply_palette(self.cfg.get("theme", "dark"))
             self._rebuild_ui()
         self._geo = None
@@ -1488,43 +1516,52 @@ class CalendarDialog:
             tk.Label(body, text=t, font=font or app.f_small, fg=fg or FG_DIM, bg=BG_DLG,
                      justify="left", anchor="w", wraplength=wrap).pack(fill="x", pady=pady)
 
-        text("Add your anime to the Windows calendar", app.f_head, FG)
-        where = self._friendly(path)
-        text(f"Your schedule is saved as a calendar file: {count} episodes for the next "
-             "4 months, each at its airing time. The widget keeps the file up to date.",
-             pady=(px(4), px(6)))
-        text(f"File:  {where}", app.f_badge, FG, pady=(0, px(10)))
-        text("Outlook (the calendar app in Windows 11)", app.f_badge, FG)
-        text("1. Click “Open the file” below. If Windows asks which app to use, pick Outlook.\n"
-             f"    Or, in Outlook: Calendar → Add calendar → Upload from file → {where}.\n"
-             "2. Pick the calendar to add them to and confirm.", pady=(px(2), px(8)))
-        text("Google Calendar", app.f_badge, FG)
-        text(f"calendar.google.com → Settings → Import & export → Import → {where}.",
-             pady=(px(2), px(8)))
-        text("New episodes later? Add the file again: every episode keeps the same ID, so the "
-             "app updates it instead of adding a copy (where the app supports it).",
-             fg=FG_FAINT, pady=(0, px(10)))
-
-        self.var_path = tk.StringVar(master=top, value=path)
-        e = tk.Entry(body, textvariable=self.var_path, font=app.f_small, state="readonly",
-                     readonlybackground=BG_FIELD, fg=FG, relief="flat", bd=0,
-                     highlightthickness=1, highlightbackground=BORDER)
-        e.pack(fill="x", ipady=px(4))
-
-        btns = tk.Frame(body, bg=BG_DLG)
-        btns.pack(fill="x", pady=(px(14), 0))
-
-        def button(label, cmd, primary=False):
-            b = tk.Button(btns, text=label, command=cmd, font=app.f_small,
+        def button(parent, label, cmd, primary=False, side="right"):
+            b = tk.Button(parent, text=label, command=cmd, font=app.f_small,
                           bg=C_WATCH if primary else BG_FIELD, fg=BTN_FG if primary else FG,
                           activebackground=BTN_ACTIVE if primary else BG_HOVER,
                           activeforeground=BTN_FG if primary else FG, relief="flat", bd=0,
                           padx=px(14), pady=px(5), cursor="hand2")
-            b.pack(side="right", padx=(px(8), 0))
+            b.pack(side=side, padx=(px(10), 0))
+            return b
 
-        button("Close", self.close)
-        button("Show in folder", self.show_in_folder)
-        button("Open the file", self.open_file, primary=True)
+        def step(n, title, detail, label=None, cmd=None):
+            row = tk.Frame(body, bg=BG_DLG)
+            row.pack(fill="x", pady=(0, px(12)))
+            d = px(22)
+            c = tk.Canvas(row, width=d, height=d, bg=BG_DLG, highlightthickness=0)
+            c.create_oval(0, 0, d - 1, d - 1, fill=C_WATCH, outline="")
+            c.create_text(d // 2, d // 2, text=str(n), fill=BTN_FG, font=app.f_badge)
+            c.pack(side="left", anchor="n", padx=(0, px(10)))
+            b = button(row, label, cmd, primary=(n == 1)) if label else None
+            txt = tk.Frame(row, bg=BG_DLG)
+            txt.pack(side="left", fill="x", expand=True)
+            tk.Label(txt, text=title, font=app.f_badge, fg=FG, bg=BG_DLG, anchor="w",
+                     justify="left", wraplength=px(260)).pack(fill="x")
+            tk.Label(txt, text=detail, font=app.f_small, fg=FG_DIM, bg=BG_DLG, anchor="w",
+                     justify="left", wraplength=px(260)).pack(fill="x")
+            return b
+
+        text("Add your anime to the Windows calendar", app.f_head, FG)
+        text(f"{count} episodes for the next 4 months, each at its airing time. "
+             "It takes 3 steps in Outlook:", pady=(px(4), px(14)))
+        step(1, "Open Outlook", "Then click the Calendar icon in the bar on the left.",
+             "Open Outlook", self.open_outlook)
+        step(2, "Click “Add calendar”, then “Upload from file”",
+             "“Add calendar” is on the left, under the small month.")
+        self.b_copy = step(3, "Click “Browse”, paste the file and import",
+                           "Paste with Ctrl+V into the “File name” box, press Enter, pick your "
+                           "calendar and click “Import”.", "Copy file path", self.copy_path)
+        text("Done: the episodes show up in Outlook on their days.", fg=C_NEW, pady=(0, px(10)))
+        text(f"The file:  {self._friendly(path)}  (the widget keeps it up to date; upload it "
+             "again later to add new episodes).", fg=FG_FAINT)
+        text("Google Calendar instead: calendar.google.com → Settings → Import & export → "
+             "Import → the same file.", fg=FG_FAINT, pady=(px(4), 0))
+
+        btns = tk.Frame(body, bg=BG_DLG)
+        btns.pack(fill="x", pady=(px(14), 0))
+        button(btns, "Close", self.close)
+        button(btns, "Show the file in its folder", self.show_in_folder)
 
         top.bind("<Escape>", lambda ev: self.close())
         top.protocol("WM_DELETE_WINDOW", self.close)
@@ -1551,11 +1588,32 @@ class CalendarDialog:
             return " › ".join(["Documents"] + rest)
         return path
 
-    def open_file(self):
+    OUTLOOK_APP = r"shell:AppsFolder\Microsoft.OutlookForWindows_8wekyb3d8bbwe!Microsoft.OutlookforWindows"
+
+    def open_outlook(self):
+        """The new Outlook (Windows 11), else classic Outlook, else Outlook on the web."""
+        import subprocess
+        import winreg
         try:
-            os.startfile(self.path)            # noqa: S606 - the default calendar app
+            winreg.CloseKey(winreg.OpenKey(winreg.HKEY_CLASSES_ROOT, "ms-outlook"))
+            subprocess.Popen(["explorer.exe", self.OUTLOOK_APP])
+            return
         except OSError:
-            self.show_in_folder()
+            pass
+        try:
+            os.startfile("outlook.exe")         # noqa: S606 - classic Outlook, if installed
+        except OSError:
+            webbrowser.open("https://outlook.live.com/calendar/")
+
+    def copy_path(self):
+        try:
+            self.top.clipboard_clear()
+            self.top.clipboard_append(os.path.normpath(self.path))
+            self.top.update()
+            self.b_copy.configure(text="Copied ✓")
+            self.top.after(2500, lambda: self.alive() and self.b_copy.configure(text="Copy file path"))
+        except tk.TclError:
+            pass
 
     def show_in_folder(self):
         try:
