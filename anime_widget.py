@@ -550,7 +550,9 @@ class AnimeWidget:
         self.legend = tk.Frame(foot, bg=BG)
         self.legend.pack(side="right")
         # the legend is also the filter: click a category to hide / show it
-        self.f_tiny_off = tkfont.Font(root=self.root, font=self.f_tiny, overstrike=1)
+        # (Font(font=..., overstrike=1) would ignore overstrike: copy, then configure)
+        self.f_tiny_off = self.f_tiny.copy()
+        self.f_tiny_off.configure(overstrike=1)
         colors = {"show_watching": C_WATCH, "show_planning": C_PLAN, "show_sequels": C_SEQ}
         for key, text, _ in FILTERS:
             color = colors[key]

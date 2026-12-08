@@ -92,6 +92,10 @@ should be listed as Enabled. You can also disable it from there.
 
 ## Usage
 
+| Right-click an anime | Filter: “New season” hidden |
+| :---: | :---: |
+| <img src="docs/menu.png" alt="Right-click menu on an anime with Watch on Crunchyroll" width="340"> | <img src="docs/filter.png" alt="The widget with the New season category hidden" width="340"> |
+
 - **Click an anime** to open its page on MyAnimeList. **Right-click it** for
   **▶ Watch on Crunchyroll / Netflix / …** (official streaming links from AniList).
 - **Calendar button** in the header (next to refresh): switches between the list and the
@@ -121,6 +125,8 @@ should be listed as Enabled. You can also disable it from there.
   (*"New season · already out"*). Turn it off with `"show_available": false`.
 
 ## Reminders
+
+<img src="docs/notification.png" alt="A reminder notification with Watch on Netflix and Open on MAL buttons" width="340" align="right">
 
 Right-click → **Reminders** to choose when you get a heads-up before something airs. You
 can check several at once:
@@ -179,6 +185,8 @@ its airing time (future episodes are estimated from the weekly schedule):
 3. Click **Copy file path** in the widget's window. In Outlook click **Browse**, paste with
    `Ctrl + V` into the **File name** box, press Enter, pick your calendar and click
    **Import**.
+
+<p align="center"><img src="docs/calendar_window.png" alt="The Add to Windows calendar window with its 3 steps" width="457"></p>
 
 **Google Calendar**: calendar.google.com → Settings → Import & export → **Import** → the
 same file.
