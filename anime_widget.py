@@ -321,12 +321,11 @@ def ensure_icon_files():
                 pass
         if not os.path.exists(dst) and HAVE_PIL:
             try:
-                from make_icon import draw_icon
-                img = draw_icon(256)
+                from make_icon import save_icons
                 if name.endswith(".ico"):
-                    img.save(dst, sizes=[(16, 16), (32, 32), (48, 48), (256, 256)])
+                    save_icons(ico_path=dst)
                 else:
-                    img.save(dst)
+                    save_icons(png_path=dst)
             except Exception:  # noqa: BLE001
                 log.exception("could not generate the icon")
         out[name] = dst if os.path.exists(dst) else None
@@ -1661,6 +1660,12 @@ def main():
         return
     _png, ico = ensure_icon_files()
     log.info("started (v%s, Pillow=%s)", core.VERSION, HAVE_PIL)
+    core.set_process_app_id()
+    try:
+        if core.ensure_start_menu_shortcut():
+            log.info("Start menu shortcut written (notifications show the app's name and icon)")
+    except Exception:  # noqa: BLE001
+        log.exception("Start menu shortcut")
     try:
         if core.repair_autostart():
             log.info("start with Windows: added the Task Manager entry (Enabled)")

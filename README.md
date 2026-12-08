@@ -50,7 +50,9 @@ next check.
    `%LOCALAPPDATA%\Programs\AnimeWidget` (not your Downloads folder, so the startup entry
    keeps working).
 3. Double-click **`AnimeWidget.exe`**. If SmartScreen says "Windows protected your PC",
-   click **More info → Run anyway** (the exe isn't code-signed).
+   click **More info → Run anyway** (the exe isn't code-signed). On its first start the
+   widget adds an "Anime Widget" shortcut to the Start menu: Windows needs it to show the
+   notifications as pop-ups, with the app's name and icon.
 4. Continue with step 3 below ("Connect your anime list").
 
 ### Option B: build it yourself from source
@@ -293,6 +295,10 @@ too.
 
 - **No notifications**: Settings → System → Notifications → make sure they're on and that
   "Do not disturb" is off. Right-click the widget → "Send a test notification".
+- **Notifications only show up in the Notification Center, with no pop-up and no icon**:
+  Windows does this for desktop apps without a Start menu shortcut. Restart the widget
+  (right-click → Exit, then open `AnimeWidget.exe`): it re-creates its "Anime Widget"
+  shortcut in the Start menu. Keep that shortcut.
 - **"MAL user not found or list is private"**: check the username, exactly as it appears in
   your profile URL (`myanimelist.net/profile/<username>`), and that your list is public.
 - **Windows Defender / SmartScreen warns about the exe**: this is normal for unsigned

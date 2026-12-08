@@ -29,7 +29,7 @@ from xml.sax.saxutils import escape
 
 APP_NAME = "Anime Widget"
 APP_ID = "Anime Widget"                # AppUserModelID = name shown in the notification header
-VERSION = "1.3.2"
+VERSION = "1.3.3"
 
 ANILIST_GQL = "https://graphql.anilist.co"
 MAL_API = "https://api.myanimelist.net/v2"
@@ -1306,6 +1306,148 @@ def send_events(events, profile_url=None, button="Open"):
         except Exception:  # noqa: BLE001
             log.exception("notification failed")
         time.sleep(0.8)
+
+
+# --------------------------------------------------------------------------- #
+# Start menu shortcut: Windows shows a desktop app's notifications as pop-ups, with its
+# name and icon, only when a Start menu shortcut carries the same AppUserModelID.
+# (Without it they go silently to the Notification Center, with a blank icon.)
+# --------------------------------------------------------------------------- #
+
+START_MENU_LNK = os.path.join(os.environ.get("APPDATA", ""),
+                              r"Microsoft\Windows\Start Menu\Programs", APP_NAME + ".lnk")
+
+if sys.platform == "win32":
+    import ctypes
+    import uuid
+
+    class _GUID(ctypes.Structure):
+        _fields_ = [("raw", ctypes.c_ubyte * 16)]
+
+        def __init__(self, text):
+            super().__init__()
+            ctypes.memmove(ctypes.byref(self), uuid.UUID(text).bytes_le, 16)
+
+    class _PROPERTYKEY(ctypes.Structure):
+        _fields_ = [("fmtid", _GUID), ("pid", ctypes.c_uint32)]
+
+    class _PROPVARIANT(ctypes.Structure):      # 16 bytes on 32-bit, 24 on 64-bit
+        _fields_ = [("vt", ctypes.c_ushort), ("r1", ctypes.c_ushort), ("r2", ctypes.c_ushort),
+                    ("r3", ctypes.c_ushort), ("p", ctypes.c_void_p), ("pad", ctypes.c_void_p)]
+
+    _CLSID_SHELLLINK = "00021401-0000-0000-C000-000000000046"
+    _IID_ISHELLLINKW = "000214F9-0000-0000-C000-000000000046"
+    _IID_IPERSISTFILE = "0000010B-0000-0000-C000-000000000046"
+    _IID_IPROPERTYSTORE = "886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99"
+    _PKEY_APPUSERMODEL_ID = ("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3", 5)
+    _VT_LPWSTR = 31
+
+
+def _com(ptr, index, *argtypes, restype=None):
+    """Method number `index` of a COM interface pointer (HRESULT failures raise OSError)."""
+    restype = restype or ctypes.HRESULT
+    vtbl = ctypes.cast(ptr, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p))).contents
+    fn = ctypes.WINFUNCTYPE(restype, ctypes.c_void_p, *argtypes)(vtbl[index])
+    return lambda *args: fn(ptr, *args)
+
+
+class _ShellLink:
+    """A .lnk opened with the shell's own COM objects (no pywin32 needed)."""
+
+    def __enter__(self):
+        self._uninit = ctypes.windll.ole32.CoInitializeEx(None, 2) in (0, 1)   # S_OK / S_FALSE
+        self.link, self.file, self.store = ctypes.c_void_p(), ctypes.c_void_p(), ctypes.c_void_p()
+        try:
+            ctypes.oledll.ole32.CoCreateInstance(
+                ctypes.byref(_GUID(_CLSID_SHELLLINK)), None, 1,
+                ctypes.byref(_GUID(_IID_ISHELLLINKW)), ctypes.byref(self.link))
+            qi = _com(self.link, 0, ctypes.c_void_p, ctypes.c_void_p)
+            qi(ctypes.byref(_GUID(_IID_IPERSISTFILE)), ctypes.byref(self.file))
+            qi(ctypes.byref(_GUID(_IID_IPROPERTYSTORE)), ctypes.byref(self.store))
+        except BaseException:
+            self.__exit__()
+            raise
+        return self
+
+    def __exit__(self, *exc):
+        for ptr in (self.store, self.file, self.link):
+            if ptr:
+                _com(ptr, 2, restype=ctypes.c_ulong)()                      # Release
+        if self._uninit:
+            ctypes.windll.ole32.CoUninitialize()
+
+    def _key(self):
+        guid, pid = _PKEY_APPUSERMODEL_ID
+        return _PROPERTYKEY(_GUID(guid), pid)
+
+    def load(self, path):
+        _com(self.file, 5, ctypes.c_wchar_p, ctypes.c_uint32)(path, 0)       # IPersistFile::Load
+
+    def target(self):
+        buf = ctypes.create_unicode_buffer(1024)
+        _com(self.link, 3, ctypes.c_wchar_p, ctypes.c_int, ctypes.c_void_p, ctypes.c_uint32)(
+            buf, len(buf), None, 0)                                           # IShellLinkW::GetPath
+        return buf.value
+
+    def app_id(self):
+        pv = _PROPVARIANT()
+        _com(self.store, 5, ctypes.c_void_p, ctypes.c_void_p)(
+            ctypes.byref(self._key()), ctypes.byref(pv))                      # GetValue
+        try:
+            return ctypes.wstring_at(pv.p) if pv.vt == _VT_LPWSTR and pv.p else None
+        finally:
+            ctypes.windll.ole32.PropVariantClear(ctypes.byref(pv))
+
+    def save(self, path, target, app_id, description):
+        link = lambda i: _com(self.link, i, ctypes.c_wchar_p)                # noqa: E731
+        link(20)(target)                                                      # SetPath
+        link(9)(os.path.dirname(target))                                      # SetWorkingDirectory
+        link(7)(description)                                                  # SetDescription
+        _com(self.link, 17, ctypes.c_wchar_p, ctypes.c_int)(target, 0)        # SetIconLocation
+        buf = ctypes.create_unicode_buffer(app_id)
+        pv = _PROPVARIANT(vt=_VT_LPWSTR, p=ctypes.cast(buf, ctypes.c_void_p).value)
+        _com(self.store, 6, ctypes.c_void_p, ctypes.c_void_p)(
+            ctypes.byref(self._key()), ctypes.byref(pv))                      # SetValue (copies)
+        _com(self.store, 7)()                                                 # Commit
+        _com(self.file, 6, ctypes.c_wchar_p, ctypes.c_int)(path, 1)          # IPersistFile::Save
+
+
+def read_shortcut(path):
+    """(target, AppUserModelID) of a .lnk, or None if it doesn't exist."""
+    if not os.path.exists(path):
+        return None
+    with _ShellLink() as sl:
+        sl.load(path)
+        return sl.target(), sl.app_id()
+
+
+def write_shortcut(path, target, app_id=APP_ID, description=APP_NAME):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with _ShellLink() as sl:
+        sl.save(path, target, app_id, description)
+
+
+def ensure_start_menu_shortcut(path=None):
+    """Create or fix our Start menu shortcut (exe target + AppUserModelID) so notifications
+    pop up with the app's name and icon. Only for the built exe. True if it wrote one."""
+    if sys.platform != "win32" or not getattr(sys, "frozen", False):
+        return False
+    path = path or START_MENU_LNK
+    exe = os.path.abspath(sys.executable)
+    current = read_shortcut(path)
+    if current and os.path.normcase(current[0] or "") == os.path.normcase(exe) and current[1] == APP_ID:
+        return False
+    write_shortcut(path, exe)
+    return True
+
+
+def set_process_app_id():
+    """Our windows use the same identity as the shortcut (name + icon on the taskbar)."""
+    if sys.platform == "win32":
+        try:
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(APP_ID)
+        except (AttributeError, OSError):
+            pass
 
 
 # --------------------------------------------------------------------------- #
