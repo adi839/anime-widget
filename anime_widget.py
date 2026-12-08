@@ -1489,15 +1489,17 @@ class CalendarDialog:
                      justify="left", anchor="w", wraplength=wrap).pack(fill="x", pady=pady)
 
         text("Add your anime to the Windows calendar", app.f_head, FG)
+        where = self._friendly(path)
         text(f"Your schedule is saved as a calendar file: {count} episodes for the next "
              "4 months, each at its airing time. The widget keeps the file up to date.",
-             pady=(px(4), px(10)))
+             pady=(px(4), px(6)))
+        text(f"File:  {where}", app.f_badge, FG, pady=(0, px(10)))
         text("Outlook (the calendar app in Windows 11)", app.f_badge, FG)
         text("1. Click “Open the file” below. If Windows asks which app to use, pick Outlook.\n"
-             "    Or, in Outlook: Calendar → Add calendar → Upload from file → choose the file.\n"
+             f"    Or, in Outlook: Calendar → Add calendar → Upload from file → {where}.\n"
              "2. Pick the calendar to add them to and confirm.", pady=(px(2), px(8)))
         text("Google Calendar", app.f_badge, FG)
-        text("calendar.google.com → Settings → Import & export → Import → choose the file.",
+        text(f"calendar.google.com → Settings → Import & export → Import → {where}.",
              pady=(px(2), px(8)))
         text("New episodes later? Add the file again: every episode keeps the same ID, so the "
              "app updates it instead of adding a copy (where the app supports it).",
@@ -1539,6 +1541,15 @@ class CalendarDialog:
         top.attributes("-topmost", True)
         top.after(300, lambda: top.attributes("-topmost", False) if self.alive() else None)
         top.focus_force()
+
+    @staticmethod
+    def _friendly(path):
+        """'Documents › Anime Widget › anime_calendar.ics' instead of the full path."""
+        docs = core._documents_dir()
+        if docs and os.path.normcase(path).startswith(os.path.normcase(docs) + os.sep):
+            rest = os.path.relpath(path, docs).split(os.sep)
+            return " › ".join(["Documents"] + rest)
+        return path
 
     def open_file(self):
         try:

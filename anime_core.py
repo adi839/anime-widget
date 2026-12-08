@@ -29,7 +29,7 @@ from xml.sax.saxutils import escape
 
 APP_NAME = "Anime Widget"
 APP_ID = "Anime Widget"                # AppUserModelID = name shown in the notification header
-VERSION = "1.2.0"
+VERSION = "1.2.1"
 
 ANILIST_GQL = "https://graphql.anilist.co"
 MAL_API = "https://api.myanimelist.net/v2"
@@ -1032,7 +1032,28 @@ def prune_state(snapshot, state):
 # calendar file (.ics) for Outlook / Google Calendar
 # --------------------------------------------------------------------------- #
 
-CALENDAR_PATH = os.path.join(DATA_DIR, "anime_calendar.ics")
+def _documents_dir():
+    """The user's Documents folder (wherever it really is, e.g. moved to OneDrive)."""
+    try:
+        import ctypes
+        buf = ctypes.create_unicode_buffer(260)
+        if ctypes.windll.shell32.SHGetFolderPathW(None, 5, None, 0, buf) == 0 and buf.value:
+            return buf.value                    # CSIDL_PERSONAL
+    except (AttributeError, OSError):
+        pass
+    path = os.path.join(os.path.expanduser("~"), "Documents")
+    return path if os.path.isdir(path) else None
+
+
+def calendar_path():
+    """Where the calendar file goes: Documents\\Anime Widget (easy to find from Outlook's
+    "Upload from file"; AppData is a hidden folder). Tests (ANIME_WIDGET_HOME) stay in DATA_DIR."""
+    docs = None if os.environ.get("ANIME_WIDGET_HOME") else _documents_dir()
+    return os.path.join(docs, "Anime Widget", "anime_calendar.ics") if docs else \
+        os.path.join(DATA_DIR, "anime_calendar.ics")
+
+
+CALENDAR_PATH = calendar_path()
 _KIND_TEXT = {"CURRENT": "In your Watching list", "REPEATING": "In your Watching list (rewatch)",
               "PLANNING": "In your Plan to Watch list"}
 
@@ -1123,6 +1144,12 @@ def write_ics(snapshot, cfg, now=None, path=None):
         with open(path + ".tmp", "w", encoding="utf-8", newline="") as f:
             f.write(text)
         os.replace(path + ".tmp", path)
+    old_copy = os.path.join(DATA_DIR, "anime_calendar.ics")     # where v1.2.0 kept it
+    if os.path.normcase(old_copy) != os.path.normcase(path) and os.path.exists(old_copy):
+        try:
+            os.remove(old_copy)
+        except OSError:
+            pass
     return path, count
 
 

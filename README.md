@@ -160,13 +160,14 @@ list. Your choice is remembered.
 
 ## Windows calendar (Outlook) and Google Calendar
 
-Right-click → **Add to Windows calendar…**. The widget keeps a calendar file
-(`anime_calendar.ics`) with every episode of the next 4 months at its airing time (future
-episodes are estimated from the weekly schedule):
+Right-click → **Add to Windows calendar…**. The widget keeps a calendar file,
+**`Documents\Anime Widget\anime_calendar.ics`**, with every episode of the next 4 months at
+its airing time (future episodes are estimated from the weekly schedule):
 
 - **Outlook** (the calendar app in Windows 11): click **Open the file**, or in Outlook go
-  to Calendar → Add calendar → **Upload from file** and choose it;
-- **Google Calendar**: Settings → Import & export → **Import**.
+  to Calendar → Add calendar → **Upload from file** → Documents → Anime Widget →
+  `anime_calendar.ics`;
+- **Google Calendar**: Settings → Import & export → **Import** → the same file.
 
 To add new episodes later, add the file again: every episode keeps the same ID, so apps
 that support it update it instead of adding a copy. The calendar next to the taskbar clock
@@ -235,8 +236,8 @@ widget applies the changes on its own.
 | `mal_client_id` | `""` | only if your MAL list is private (see below) |
 
 Data lives in `%APPDATA%\AnimeWidget`: `config.json`, `state.json` (what you've already
-been notified about), `anime_calendar.ics` (the calendar file), `covers\`, and
-`widget.log` for troubleshooting.
+been notified about), `covers\`, and `widget.log` for troubleshooting. The calendar file
+is in `Documents\Anime Widget` so it's easy to find.
 
 ### If your MAL list is private
 
