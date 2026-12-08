@@ -76,8 +76,10 @@ Pick one of these:
 
 **A. From the widget (easiest).** Right-click the widget → check **"Start with Windows"**.
 This adds `AnimeWidget.exe` to
-`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, your user's list of startup programs.
-No admin rights needed. To turn it off, uncheck the same option.
+`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, your user's list of startup programs,
+and marks it **Enabled** in Task Manager → Startup apps (recent Windows 11 builds skip
+startup programs that aren't marked there). No admin rights needed. To turn it off, uncheck
+the same option.
 
 **B. From the Startup folder (manual).**
 1. Press `Win + R`, type `shell:startup` and press Enter. The Startup folder opens.
@@ -297,6 +299,11 @@ too.
   PyInstaller executables. Click **More info → Run anyway**. If you'd rather not trust a
   downloaded exe, use Option B: `install.bat` builds it on your own PC from the code in
   this repository.
+- **It doesn't start with Windows**: update to v1.3.2 or newer and run it once; it marks
+  itself Enabled in Task Manager → **Startup apps** (older versions didn't, and recent
+  Windows 11 builds skip startup programs without that mark). If it shows as Disabled
+  there, you switched it off: right-click the widget and check **Start with Windows**
+  again, or enable it in Task Manager.
 - **The first check takes ~20–60 s** for big lists, because AniList allows 30 requests per
   minute. After that everything runs in the background.
 

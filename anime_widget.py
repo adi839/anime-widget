@@ -1661,6 +1661,11 @@ def main():
         return
     _png, ico = ensure_icon_files()
     log.info("started (v%s, Pillow=%s)", core.VERSION, HAVE_PIL)
+    try:
+        if core.repair_autostart():
+            log.info("start with Windows: added the Task Manager entry (Enabled)")
+    except Exception:  # noqa: BLE001
+        log.exception("autostart repair")
     while True:
         app = AnimeWidget(ico)
         app.run()

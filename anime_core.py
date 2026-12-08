@@ -29,7 +29,7 @@ from xml.sax.saxutils import escape
 
 APP_NAME = "Anime Widget"
 APP_ID = "Anime Widget"                # AppUserModelID = name shown in the notification header
-VERSION = "1.3.1"
+VERSION = "1.3.2"
 
 ANILIST_GQL = "https://graphql.anilist.co"
 MAL_API = "https://api.myanimelist.net/v2"
@@ -1314,6 +1314,10 @@ def send_events(events, profile_url=None, button="Open"):
 
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 RUN_VALUE = "AnimeWidget"
+# Task Manager → Startup apps keeps its Enabled / Disabled switch here. Recent Windows 11
+# builds skip Run entries that have no value here (it used to mean "enabled").
+APPROVED_KEY = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run"
+APPROVED_ON = b"\x02" + bytes(11)      # what Task Manager writes for "Enabled"
 
 
 def autostart_command():
@@ -1326,9 +1330,7 @@ def autostart_command():
     return f'"{pyw}" "{script}"'
 
 
-def is_autostart():
-    if sys.platform != "win32":
-        return False
+def _has_run_value():
     import winreg
     try:
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as k:
@@ -1336,6 +1338,38 @@ def is_autostart():
             return True
     except OSError:
         return False
+
+
+def _approval():
+    """Task Manager's switch for us: True (Enabled), False (Disabled), None (no entry)."""
+    import winreg
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, APPROVED_KEY) as k:
+            data, _ = winreg.QueryValueEx(k, RUN_VALUE)
+    except OSError:
+        return None
+    data = bytes(data or b"")
+    return not (data[:1] and data[0] & 1)          # 02 / 06 = enabled, 03 / 07 = disabled
+
+
+def _set_approved(enabled):
+    import winreg
+    if enabled:
+        with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, APPROVED_KEY, 0,
+                                winreg.KEY_SET_VALUE) as k:
+            winreg.SetValueEx(k, RUN_VALUE, 0, winreg.REG_BINARY, APPROVED_ON)
+        return
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, APPROVED_KEY, 0, winreg.KEY_SET_VALUE) as k:
+            winreg.DeleteValue(k, RUN_VALUE)
+    except OSError:
+        pass
+
+
+def is_autostart():
+    if sys.platform != "win32":
+        return False
+    return _has_run_value() and _approval() is not False
 
 
 def set_autostart(enabled):
@@ -1348,3 +1382,14 @@ def set_autostart(enabled):
                 winreg.DeleteValue(k, RUN_VALUE)
             except FileNotFoundError:
                 pass
+    _set_approved(enabled)
+
+
+def repair_autostart():
+    """Start with Windows was turned on before v1.3.2 wrote the Task Manager entry: add it as
+    Enabled so Windows really runs the widget at sign-in. An entry switched to Disabled in
+    Task Manager is left alone. Returns True if it added the entry."""
+    if sys.platform != "win32" or not _has_run_value() or _approval() is not None:
+        return False
+    _set_approved(True)
+    return True
